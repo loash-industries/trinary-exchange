@@ -52,7 +52,7 @@ module triex::coin_book_dry_run_tests {
     /// that does not exist.
     fun bid_dry_run_reserves_exactly_the_fee_that_settles() {
         let mut test = begin(OWNER);
-        let mut b = book::empty(1, test.ctx());
+        let mut b = book::empty(test.ctx());
         // One deep ask at human price 1.00 (price = 1e6 for a 6-decimal quote
         // against a 9-decimal base), so a single level absorbs the whole input.
         rest(&mut b, 1_000_000, 10_000_000_000_000, false);
@@ -86,7 +86,7 @@ module triex::coin_book_dry_run_tests {
     /// no one collected — a phantom half-spread on the bid side.
     fun a_round_trip_costs_exactly_two_taker_fees() {
         let mut test = begin(OWNER);
-        let mut b = book::empty(1, test.ctx());
+        let mut b = book::empty(test.ctx());
         rest(&mut b, 1_000_000, 10_000_000_000_000, false);
 
         let taker_rate = 22_000_000; // 2.20%, where the old gap was widest
@@ -94,7 +94,7 @@ module triex::coin_book_dry_run_tests {
         let (base_out, quote_left) = b.get_quantity_out(0, input, taker_rate, 0);
 
         // Sell the base straight back into a bid at the same price.
-        let mut b2 = book::empty(1, test.ctx());
+        let mut b2 = book::empty(test.ctx());
         rest(&mut b2, 1_000_000, 10_000_000_000_000, true);
         let (base_left, quote_out) = b2.get_quantity_out(base_out, 0, taker_rate, 0);
         assert!(base_left == 0, 0);
@@ -164,7 +164,7 @@ module triex::coin_book_dry_run_tests {
     /// floored fees, and the per-fill amounts the events report add up to it.
     fun a_sweep_of_small_fills_pays_the_fee_on_their_sum() {
         let mut test = begin(OWNER);
-        let mut b = book::empty(1, test.ctx());
+        let mut b = book::empty(test.ctx());
         rest_dust_levels(&mut b, false);
 
         let oi = take(&mut b, DUST_LEVELS * DUST_LEVEL_BASE, true);
@@ -193,7 +193,7 @@ module triex::coin_book_dry_run_tests {
     /// floors to 88.
     fun bid_dry_run_on_fragmented_liquidity_matches_settlement() {
         let mut test = begin(OWNER);
-        let mut b = book::empty(1, test.ctx());
+        let mut b = book::empty(test.ctx());
         rest_dust_levels(&mut b, false);
 
         let input = 2_000;
@@ -218,7 +218,7 @@ module triex::coin_book_dry_run_tests {
     /// out exactly that.
     fun ask_dry_run_on_fragmented_liquidity_matches_settlement() {
         let mut test = begin(OWNER);
-        let mut b = book::empty(1, test.ctx());
+        let mut b = book::empty(test.ctx());
         rest_dust_levels(&mut b, true);
 
         let input = DUST_LEVELS * DUST_LEVEL_BASE;

@@ -164,7 +164,7 @@ module triex::book_workload_tests {
 
     fun run(tail: u64, band_size: u64, ops: u64) {
         let mut test = begin(OWNER);
-        let mut b = book::empty_multicoin(1, test.ctx());
+        let mut b = book::empty_multicoin(test.ctx());
 
         let mut band = seed(&mut b, tail, band_size, &mut test);
         assert!(b.side_length(true) == tail + band_size);

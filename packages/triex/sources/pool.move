@@ -78,7 +78,6 @@ module triex::pool {
         taker_fee: u64,
         maker_fee: u64,
         treasury_address: address,
-        tick_size: u64,
     }
 
     // #feat:refer
@@ -123,10 +122,6 @@ module triex::pool {
     /// off their `Currency` — must be at most `MAX_DECIMAL_GAP` apart. A coin
     /// still on legacy `CoinMetadata` gets its `Currency` through the
     /// permissionless `coin_registry::migrate_legacy_metadata`.
-    /// `tick_size` is the pool's price increment, in the raw units an order's
-    /// `price` is given in — `P_human * 10^(Dq - Db + 9)` — and every limit price
-    /// must be a whole multiple of it. It must be a power of ten, it is fixed for
-    /// the life of the pool, and 1 admits every price.
     /// The creation fee is transferred to the treasury address.
     /// Returns the id of the pool created
     /// #ref:functions
@@ -135,7 +130,6 @@ module triex::pool {
         policy: &FeePolicy,
         base_currency: &Currency<BaseAsset>,
         quote_currency: &Currency<QuoteAsset>,
-        tick_size: u64,
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
@@ -147,7 +141,6 @@ module triex::pool {
             policy,
             base_currency.decimals(),
             quote_currency.decimals(),
-            tick_size,
             creation_fee,
             ctx,
         )
@@ -1045,7 +1038,7 @@ module triex::pool {
 
     // === Public-Mutative Functions * ADMIN * ===
     /// Create a new pool with no creation fee. The pool is registered in the
-    /// registry, under the same quote, decimal-pair and tick-size checks as
+    /// registry, under the same quote and decimal-pair checks as
     /// `create_permissionless_pool`.
     /// Returns the id of the pool created
     public fun create_pool_admin<BaseAsset, QuoteAsset>(
@@ -1053,7 +1046,6 @@ module triex::pool {
         policy: &FeePolicy,
         base_currency: &Currency<BaseAsset>,
         quote_currency: &Currency<QuoteAsset>,
-        tick_size: u64,
         _cap: &TriexAdminCap,
         ctx: &mut TxContext,
     ): ID {
@@ -1063,7 +1055,6 @@ module triex::pool {
             policy,
             base_currency.decimals(),
             quote_currency.decimals(),
-            tick_size,
             creation_fee,
             ctx,
         )
@@ -1414,12 +1405,6 @@ module triex::pool {
         (base_quantity, quote_quantity, cred_quantity)
     }
 
-    /// The pool's price increment: every limit price is a whole multiple of it.
-    /// In the raw units an order's `price` is given in; fixed at creation.
-    public fun tick_size<BaseAsset, QuoteAsset>(self: &Pool<BaseAsset, QuoteAsset>): u64 {
-        self.load_inner().book.tick_size()
-    }
-
     /// The pricing class this pool belongs to in the shared `FeePolicy`.
     public fun pool_fee_class<BaseAsset, QuoteAsset>(self: &Pool<BaseAsset, QuoteAsset>): u16 {
         self.load_inner().fee_class
@@ -1573,7 +1558,6 @@ module triex::pool {
         policy: &FeePolicy,
         base_decimals: u8,
         quote_decimals: u8,
-        tick_size: u64,
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
@@ -1596,7 +1580,7 @@ module triex::pool {
         let pool_inner = PoolInner<BaseAsset, QuoteAsset> {
             allowed_versions: registry.allowed_versions(),
             pool_id: pool_id.to_inner(),
-            book: book::empty(tick_size, ctx),
+            book: book::empty(ctx),
             state: state::empty(ctx),
             vault: coin_vault::empty(),
             registered_pool: true,
@@ -1615,7 +1599,6 @@ module triex::pool {
             taker_fee,
             maker_fee,
             treasury_address,
-            tick_size,
         });
         fee_policy::emit_pool_fee_class_set(pool_id, fee_class);
 
@@ -1867,15 +1850,6 @@ module triex::pool {
 
     // === Test Functions ===
     #[test_only]
-    /// The pool and tick size a `PoolCreated` reports, for tests asserting the
-    /// event carries the tick the pool was built with.
-    public fun created_event_parts<BaseAsset, QuoteAsset>(
-        self: &PoolCreated<BaseAsset, QuoteAsset>,
-    ): (ID, u64) {
-        (self.pool_id, self.tick_size)
-    }
-
-    #[test_only]
     /// `create_pool_admin` with the decimals passed in rather than read off a
     /// `Currency`: most test coins are plain structs with no currency behind them.
     /// The pair still goes through `validate_decimal_pair`.
@@ -1884,7 +1858,6 @@ module triex::pool {
         policy: &FeePolicy,
         base_decimals: u8,
         quote_decimals: u8,
-        tick_size: u64,
         _cap: &TriexAdminCap,
         ctx: &mut TxContext,
     ): ID {
@@ -1894,7 +1867,6 @@ module triex::pool {
             policy,
             base_decimals,
             quote_decimals,
-            tick_size,
             creation_fee,
             ctx,
         )
@@ -1908,7 +1880,6 @@ module triex::pool {
         policy: &FeePolicy,
         base_decimals: u8,
         quote_decimals: u8,
-        tick_size: u64,
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
@@ -1920,7 +1891,6 @@ module triex::pool {
             policy,
             base_decimals,
             quote_decimals,
-            tick_size,
             creation_fee,
             ctx,
         )

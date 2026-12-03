@@ -40,7 +40,7 @@ module triex::book_expire_orders_tests {
     #[test]
     fun expires_from_both_stores_and_skips_the_rest() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         // Improving prices: the oldest (worst) bids spill to the tree.
         let n = hot_capacity() + 4;

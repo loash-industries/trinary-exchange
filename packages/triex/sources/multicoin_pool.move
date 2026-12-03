@@ -75,16 +75,11 @@ module triex::multicoin_pool {
         taker_fee: u64,
         maker_fee: u64,
         treasury_address: address,
-        tick_size: u64,
     }
 
     // === Public-Mutative Functions * POOL CREATION * ===
 
     /// Create a new permissionless MultiCoin pool with a creation fee.
-    /// `tick_size` is the pool's price increment in raw quote units per unit of
-    /// the asset — the units an order's `price` is given in — and every limit
-    /// price must be a whole multiple of it. It must be a power of ten, it is
-    /// fixed for the life of the pool, and 1 admits every price.
     /// Returns the id of the pool created.
     /// #ref:functions
     public fun create_permissionless_pool<QuoteAsset>(
@@ -92,7 +87,6 @@ module triex::multicoin_pool {
         policy: &FeePolicy,
         collection: &Collection,
         asset_id: u64,
-        tick_size: u64,
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
@@ -103,7 +97,6 @@ module triex::multicoin_pool {
             policy,
             collection,
             asset_id,
-            tick_size,
             creation_fee,
             ctx,
         )
@@ -117,7 +110,6 @@ module triex::multicoin_pool {
         policy: &FeePolicy,
         collection: &Collection,
         asset_id: u64,
-        tick_size: u64,
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
@@ -147,7 +139,7 @@ module triex::multicoin_pool {
             pool_id: pool_id.to_inner(),
             collection_id,
             asset_id,
-            book: book::empty_multicoin(tick_size, ctx),
+            book: book::empty_multicoin(ctx),
             state: state::empty(ctx),
             vault: multicoin_vault::empty(collection_id, asset_id, ctx),
             registered_pool: true,
@@ -171,7 +163,6 @@ module triex::multicoin_pool {
             taker_fee,
             maker_fee,
             treasury_address,
-            tick_size,
         });
         fee_policy::emit_pool_fee_class_set(pool_id, fee_class);
 
@@ -188,7 +179,6 @@ module triex::multicoin_pool {
         policy: &FeePolicy,
         collection: &Collection,
         asset_id: u64,
-        tick_size: u64,
         _cap: &TriexAdminCap,
         ctx: &mut TxContext,
     ): ID {
@@ -198,7 +188,6 @@ module triex::multicoin_pool {
             policy,
             collection,
             asset_id,
-            tick_size,
             creation_fee,
             ctx,
         )
@@ -1211,12 +1200,6 @@ module triex::multicoin_pool {
         self.load_inner().asset_id
     }
 
-    /// The pool's price increment: every limit price is a whole multiple of it.
-    /// In raw quote units per unit of the asset; fixed at creation.
-    public fun tick_size<QuoteAsset>(self: &MultiCoinPool<QuoteAsset>): u64 {
-        self.load_inner().book.tick_size()
-    }
-
     /// Returns the mid price of the pool.
     /// #ref:mid_price
     public fun mid_price<QuoteAsset>(self: &MultiCoinPool<QuoteAsset>, clock: &Clock): u64 {
@@ -1794,13 +1777,5 @@ module triex::multicoin_pool {
         };
 
         order_info
-    }
-
-    // === Test Functions ===
-    #[test_only]
-    /// The pool and tick size a `MultiCoinPoolCreated` reports, for tests asserting
-    /// the event carries the tick the pool was built with.
-    public fun created_event_parts<QuoteAsset>(self: &MultiCoinPoolCreated<QuoteAsset>): (ID, u64) {
-        (self.pool_id, self.tick_size)
     }
 }

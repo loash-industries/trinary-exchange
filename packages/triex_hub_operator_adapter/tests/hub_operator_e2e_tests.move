@@ -80,7 +80,6 @@ module triex_hub_operator_adapter::hub_operator_e2e_tests {
             &policy,
             &collection,
             ITEM_TYPE_ID,
-            1,
             &cap,
             sc.ctx(),
         );

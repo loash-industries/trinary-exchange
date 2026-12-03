@@ -115,7 +115,7 @@ module triex::book_resting_value_tests {
     /// The order from the report: three units at `MAX_PRICE` on a multicoin book.
     fun ask_past_the_bound_cannot_rest_multicoin() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         submit(&mut book, constants::max_price(), MAX_QTY_MULTICOIN + 1, false, EXPIRE);
 
@@ -125,7 +125,7 @@ module triex::book_resting_value_tests {
     #[test, expected_failure(abort_code = order_info::EOrderValueOverflow)]
     fun ask_past_the_bound_cannot_rest_coin() {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
 
         submit(&mut book, constants::max_price(), MAX_QTY_COIN + 1, false, EXPIRE);
 
@@ -138,7 +138,7 @@ module triex::book_resting_value_tests {
     /// stops at the same check as the ask, with the same error.
     fun bid_past_the_bound_cannot_rest_multicoin() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         submit(&mut book, constants::max_price(), MAX_QTY_MULTICOIN + 1, true, EXPIRE);
 
@@ -148,7 +148,7 @@ module triex::book_resting_value_tests {
     #[test, expected_failure(abort_code = order_info::EOrderValueOverflow)]
     fun bid_past_the_bound_cannot_rest_coin() {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
 
         submit(&mut book, constants::max_price(), MAX_QTY_COIN + 1, true, EXPIRE);
 
@@ -160,7 +160,7 @@ module triex::book_resting_value_tests {
     /// past it well below `MAX_PRICE`. 2^32 x 2^32 is exactly 2^64.
     fun bound_is_on_the_product_not_the_price() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         submit(&mut book, 4_294_967_296, 4_294_967_296, false, EXPIRE);
 
@@ -175,30 +175,30 @@ module triex::book_resting_value_tests {
     fun largest_valued_orders_rest() {
         let mut test = begin(OWNER);
 
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
         let ask = rest(&mut book, constants::max_price(), MAX_QTY_MULTICOIN, false);
         assert!(book.get_order(ask).quantity() == MAX_QTY_MULTICOIN);
         assert!(book.get_order(ask).price() == constants::max_price());
         book.drop_for_testing();
 
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
         let bid = rest(&mut book, constants::max_price(), MAX_QTY_MULTICOIN, true);
         assert!(book.get_order(bid).quantity() == MAX_QTY_MULTICOIN);
         book.drop_for_testing();
 
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
         let ask = rest(&mut book, constants::max_price(), MAX_QTY_COIN, false);
         assert!(book.get_order(ask).quantity() == MAX_QTY_COIN);
         book.drop_for_testing();
 
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
         let bid = rest(&mut book, constants::max_price(), MAX_QTY_COIN, true);
         assert!(book.get_order(bid).quantity() == MAX_QTY_COIN);
         book.drop_for_testing();
 
         // The same product reached from the other factor: the whole u64 range of
         // base at a price of one raw quote unit each.
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
         let ask = rest(&mut book, 1, MAX_U64, false);
         assert!(book.get_order(ask).quantity() == MAX_U64);
         book.drop_for_testing();
@@ -225,8 +225,8 @@ module triex::book_resting_value_tests {
     #[test]
     fun largest_valued_ask_fills() {
         let mut test = begin(OWNER);
-        check_largest_ask_fills(book::empty_multicoin(1, test.ctx()), MAX_QTY_MULTICOIN);
-        check_largest_ask_fills(book::empty(1, test.ctx()), MAX_QTY_COIN);
+        check_largest_ask_fills(book::empty_multicoin(test.ctx()), MAX_QTY_MULTICOIN);
+        check_largest_ask_fills(book::empty(test.ctx()), MAX_QTY_COIN);
         test.end();
     }
 
@@ -254,10 +254,10 @@ module triex::book_resting_value_tests {
     fun largest_valued_ask_is_retired_by_a_taker_once_expired() {
         let mut test = begin(OWNER);
         check_largest_ask_is_retired_once_expired(
-            book::empty_multicoin(1, test.ctx()),
+            book::empty_multicoin(test.ctx()),
             MAX_QTY_MULTICOIN,
         );
-        check_largest_ask_is_retired_once_expired(book::empty(1, test.ctx()), MAX_QTY_COIN);
+        check_largest_ask_is_retired_once_expired(book::empty(test.ctx()), MAX_QTY_COIN);
         test.end();
     }
 
@@ -286,25 +286,21 @@ module triex::book_resting_value_tests {
     fun largest_valued_orders_are_cleaned_up_once_expired() {
         let mut test = begin(OWNER);
         check_largest_order_is_cleaned_up_once_expired(
-            book::empty_multicoin(1, test.ctx()),
+            book::empty_multicoin(test.ctx()),
             MAX_QTY_MULTICOIN,
             false,
         );
         check_largest_order_is_cleaned_up_once_expired(
-            book::empty_multicoin(1, test.ctx()),
+            book::empty_multicoin(test.ctx()),
             MAX_QTY_MULTICOIN,
             true,
         );
         check_largest_order_is_cleaned_up_once_expired(
-            book::empty(1, test.ctx()),
+            book::empty(test.ctx()),
             MAX_QTY_COIN,
             false,
         );
-        check_largest_order_is_cleaned_up_once_expired(
-            book::empty(1, test.ctx()),
-            MAX_QTY_COIN,
-            true,
-        );
+        check_largest_order_is_cleaned_up_once_expired(book::empty(test.ctx()), MAX_QTY_COIN, true);
         test.end();
     }
 
@@ -317,7 +313,7 @@ module triex::book_resting_value_tests {
     /// bounded: it fills what is there and abandons the remainder.
     fun taker_that_never_rests_is_not_bounded() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         rest(&mut book, PRICE, 3, false);
         rest(&mut book, PRICE + 1, 2, false);
@@ -355,7 +351,7 @@ module triex::book_resting_value_tests {
     /// are exactly at the bound.
     fun only_the_remainder_is_bounded() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         rest(&mut book, PRICE, 5, false);
 
@@ -377,7 +373,7 @@ module triex::book_resting_value_tests {
     /// which cannot rest. The whole placement aborts, fills included.
     fun remainder_past_the_bound_cannot_rest() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         rest(&mut book, PRICE, 5, false);
         submit(&mut book, constants::max_price(), 5 + MAX_QTY_MULTICOIN + 1, true, EXPIRE);
@@ -390,7 +386,7 @@ module triex::book_resting_value_tests {
     /// is never consulted, whatever its original size was worth.
     fun fully_filled_order_is_not_bounded() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(1, test.ctx());
+        let mut book = book::empty_multicoin(test.ctx());
 
         rest(&mut book, PRICE, 1_000_000, false);
 

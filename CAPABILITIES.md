@@ -43,23 +43,21 @@ Every admin entry point takes it as a read-only reference (`_cap:
 
 | Function | What the operator can do |
 |---|---|
-| `create_pool_admin` | Create a pool with **zero creation fee**, bypassing the fee charged on the permissionless `create_pool` path. Like any creator, the operator picks the pool's tick size here; it is fixed from then on. |
+| `create_pool_admin` | Create a pool with **zero creation fee**, bypassing the fee charged on the permissionless `create_pool` path. |
 | `stage_pool_fee_class` / `apply_pool_fee_class` | Move a pool to another pricing class, in two steps. `stage_pool_fee_class` announces the move on the shared `FeePolicy` (`PoolFeeClassStaged`) and changes nothing; `apply_pool_fee_class` carries it out, and aborts until the **next epoch** has arrived. This is the only per-pool fee operation: rates themselves live in `triex::fee_policy` (below). A resting order keeps the rates it snapshotted at placement, so a move never re-prices it. |
 | `unregister_pool_admin` | Unregister a pool from the registry so the trading pair can be redeployed. The pool object itself keeps operating for existing state, but is marked unregistered. |
 | `update_allowed_versions` | Sync a pool's allowed-versions set from the registry. Note: a permissionless equivalent, `update_pool_allowed_versions`, exists, so this is not an exclusive power. |
 | `withdraw_pool_fees` | **Withdraw earned quote-denominated trading fees** from the pool vault into a `Coin<QuoteAsset>` for treasury custody. This is the operator's revenue-collection path. Capped at `withdrawable_pool_fees()` — the reserve minus `locked_maker_fees()`, the escrow backing open bid orders — so a sweep can never spend a maker's refundable fee (`EFeesLocked`). Emits a `PoolFeesWithdrawn` event. |
 
 Disabled (commented-out) admin features that may return in future versions:
-EWMA volatility controls (`enable_ewma_state`, `set_ewma_params`). Adjusting a
-live pool's tick size is not among the operator's functions either: a pool's
-tick is set when it is created and nothing changes it afterwards.
+EWMA volatility controls (`enable_ewma_state`, `set_ewma_params`) and
+tick/min-size adjustment.
 
 ### MultiCoinPool administration (`triex::multicoin_pool`)
 
 Mirrors the pool module, per collection asset:
 
-- `create_pool_admin` — fee-free pool creation for a `(Collection, asset_id)` pair, at a
-  tick size the operator picks
+- `create_pool_admin` — fee-free pool creation for a `(Collection, asset_id)` pair
 - `stage_pool_fee_class` / `apply_pool_fee_class` — the same staged class move
 - `unregister_pool_admin`
 - `update_allowed_versions` (permissionless equivalent also exists)
@@ -241,17 +239,11 @@ to the 20% cap and the one-epoch notice described above. It cannot:
   adapter's witness, destructible but never re-pointable by the cap — and never the caller
 - Place or cancel orders on anyone's behalf
 - Mint CRED, or burn CRED it doesn't own (see below)
-- Change a live pool's tick size. The tick — the increment every limit price
-  must be a multiple of — is chosen by whoever creates the pool, the operator
-  through `create_pool_admin` or anyone through `create_permissionless_pool`,
-  and no function changes it afterwards. What the cap can do is unregister the
-  pool, so the pair can be created again on another tick; the old pool keeps
-  its orders and its tick
-- Set a lot size or a minimum order size: neither exists as a parameter. Coin
-  pools do enforce a minimum order size, but it is *derived* — the fixed-point
-  reciprocal of the order's own price, the smallest quantity that still settles
-  for a non-zero quote — so it is a property of the arithmetic and not an
-  operator-tunable parameter
+- Change a live pool's tick size, lot size, or min size (that code is disabled).
+  Coin pools do enforce a minimum order size, but it is *derived* — the
+  fixed-point reciprocal of the order's own price, the smallest quantity that
+  still settles for a non-zero quote — so it is a property of the arithmetic and
+  not an operator-tunable parameter
 
 The most systemic levers are the halt and the version gate.
 
