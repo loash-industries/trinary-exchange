@@ -168,7 +168,7 @@ module triex::book_priority_tests {
     /// sequence counters run in opposite directions per side, so both are checked.
     fun same_price_queues_by_arrival_on_both_sides() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut bids = vector[];
         let mut asks = vector[];
@@ -205,7 +205,7 @@ module triex::book_priority_tests {
     /// rather than by the inline vector's insert position.
     fun same_price_queue_behind_a_full_buffer_keeps_arrival_order() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Improving prices fill and overflow the buffer.
         let mut i = 0;
@@ -245,7 +245,7 @@ module triex::book_priority_tests {
     /// the earlier order without breaking any ordering assertion.
     fun equal_price_never_displaces_the_earlier_order() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let first = rest(&mut book, level(), true);
         let mut i = 0u64;
@@ -274,7 +274,7 @@ module triex::book_priority_tests {
     /// the path where a mis-indexed `spill` would evict the wrong order.
     fun improving_placements_never_demote() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -296,7 +296,7 @@ module triex::book_priority_tests {
     /// must leave the existing queue untouched.
     fun scattered_placements_never_demote() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 60) {
@@ -319,7 +319,7 @@ module triex::book_priority_tests {
     /// worse-priced order stays inline ahead of it.
     fun spill_evicts_only_the_worst_of_the_buffer() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Fill the buffer exactly, best price last.
         let mut i = 0;
@@ -361,7 +361,7 @@ module triex::book_priority_tests {
         let mut at = 0;
         while (at < 40) {
             let mut test = begin(OWNER);
-            let mut book = book::empty_multicoin(test.ctx());
+            let mut book = book::empty_multicoin(1, test.ctx());
 
             let mut i = 0;
             while (i < 40) {
@@ -389,7 +389,7 @@ module triex::book_priority_tests {
     /// where a refill design would reorder and this one must not.
     fun draining_the_buffer_by_cancel_never_demotes() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -425,7 +425,7 @@ module triex::book_priority_tests {
     /// later — including orders placed *after* the partial fill.
     fun partial_fill_keeps_the_maker_at_the_head() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let a = rest_qty(&mut book, level(), qty(), false);
         let b = rest_qty(&mut book, level(), qty(), false);
@@ -456,7 +456,7 @@ module triex::book_priority_tests {
         let mut depth_taken = 1;
         while (depth_taken <= 24) {
             let mut test = begin(OWNER);
-            let mut book = book::empty_multicoin(test.ctx());
+            let mut book = book::empty_multicoin(1, test.ctx());
 
             let mut i = 0;
             while (i < 30) {
@@ -489,7 +489,7 @@ module triex::book_priority_tests {
     /// must stay exactly where it is, at the front of what remains.
     fun sweep_stopping_mid_order_leaves_it_in_place() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut ids = vector[];
         let mut i = 0;
@@ -519,7 +519,7 @@ module triex::book_priority_tests {
     /// over it — and the survivors either side must keep their relative order.
     fun retiring_expired_makers_never_demotes() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Alternate live and short-dated orders down the side.
         let mut i = 0;
@@ -560,7 +560,7 @@ module triex::book_priority_tests {
     /// `modify_order` mutates in place under an unchanged key.
     fun modify_down_never_requeues() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut ids = vector[];
         let mut i = 0u64;
@@ -598,7 +598,7 @@ module triex::book_priority_tests {
     /// in-place mutation that accidentally reinserted would show up here first.
     fun modifying_the_best_order_keeps_it_best() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let best = rest_qty(&mut book, price_at(0), qty() * 8, false);
         let mut i = 1;
@@ -627,7 +627,7 @@ module triex::book_priority_tests {
     /// has demoted everything it passed.
     fun modify_in_the_tree_does_not_promote() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -663,7 +663,7 @@ module triex::book_priority_tests {
     /// where an interaction between two correct-in-isolation paths would show.
     fun mixed_workload_never_demotes() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut seed = 0xD3_0770_1000_0001u64;
 

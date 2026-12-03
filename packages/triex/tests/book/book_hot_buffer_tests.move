@@ -151,7 +151,7 @@ module triex::book_hot_buffer_tests {
     /// run 40 times.
     fun improving_prices_spill_in_order() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -179,7 +179,7 @@ module triex::book_hot_buffer_tests {
     /// ordering assertions and only shows up as gas, so it is asserted directly.
     fun spill_is_gated_on_real_overflow() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Up to capacity, nothing should reach the tree at all.
         let mut i = 0;
@@ -217,7 +217,7 @@ module triex::book_hot_buffer_tests {
     /// empty, so nothing behind the seam can be admitted inline.
     fun worsening_prices_land_behind_the_buffer() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 40;
         while (i > 0) {
@@ -242,7 +242,7 @@ module triex::book_hot_buffer_tests {
     /// at positions other than the end.
     fun interleaved_prices_stay_ordered() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // A stride coprime with the range visits every level in a scattered order.
         let mut i = 0;
@@ -263,7 +263,7 @@ module triex::book_hot_buffer_tests {
     /// same treatment rather than being assumed symmetric.
     fun ask_side_spills_and_orders() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 40;
         while (i > 0) {
@@ -289,7 +289,7 @@ module triex::book_hot_buffer_tests {
     /// the tree until a competitive quote rebuilds the buffer.
     fun sweep_past_the_buffer_leaves_it_empty() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -320,7 +320,7 @@ module triex::book_hot_buffer_tests {
     /// which is the path a refill design never exercises.
     fun repeated_sweeps_drain_the_side_cleanly() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -352,7 +352,7 @@ module triex::book_hot_buffer_tests {
     /// same sequence a single flat side would have.
     fun sweep_fills_in_price_order_across_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Best ask last, so the buffer ends up holding the best of the side.
         let mut i = 0;
@@ -383,7 +383,7 @@ module triex::book_hot_buffer_tests {
     /// the two that sit either side of the seam — and then everything else.
     fun cancels_on_both_sides_of_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut ids = vector[];
         let mut i = 0;
@@ -430,7 +430,7 @@ module triex::book_hot_buffer_tests {
     /// with nothing downstream to repair it.
     fun admission_over_a_populated_tree_splits_on_the_tree_best() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Build, then sweep the buffer away, leaving tree-only asks.
         let mut i = 0;
@@ -470,7 +470,7 @@ module triex::book_hot_buffer_tests {
     /// different one from the case above.
     fun rebuilds_after_being_emptied() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 20) {
@@ -499,7 +499,7 @@ module triex::book_hot_buffer_tests {
     /// it, competitive quotes rebuild it inline and the tree is not touched.
     fun competitive_quotes_rebuild_the_buffer_without_touching_the_tree() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -534,7 +534,7 @@ module triex::book_hot_buffer_tests {
     /// holds it, on either side of the seam.
     fun modify_and_lookup_reach_both_stores() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut ids = vector[];
         let mut i = 0;

@@ -66,6 +66,7 @@ module triex::pool_decimal_pair_tests {
             &policy,
             base_decimals,
             quote_decimals,
+            1,
             &admin_cap,
             test.ctx(),
         );
@@ -87,6 +88,7 @@ module triex::pool_decimal_pair_tests {
             &policy,
             base_decimals,
             quote_decimals,
+            1,
             mint_for_testing<CRED>(constants::pool_creation_fee(), test.ctx()),
             test.ctx(),
         );
@@ -150,6 +152,7 @@ module triex::pool_decimal_pair_tests {
             &policy,
             &base_currency,
             &quote_currency,
+            1,
             &admin_cap,
             test.ctx(),
         );

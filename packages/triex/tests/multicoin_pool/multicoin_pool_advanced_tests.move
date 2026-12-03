@@ -2067,6 +2067,7 @@ module triex::integration_multicoin_pool_advanced_tests {
             &policy,
             &collection,
             ASSET_IRON,
+            1,
             mint_for_testing<CRED>(constants::pool_creation_fee() - 1, test.ctx()),
             test.ctx(),
         );
@@ -2096,6 +2097,7 @@ module triex::integration_multicoin_pool_advanced_tests {
             &policy,
             &collection,
             ASSET_IRON,
+            1,
             mint_for_testing<CRED>(constants::pool_creation_fee(), test.ctx()),
             test.ctx(),
         );
@@ -2343,6 +2345,7 @@ module triex::integration_multicoin_pool_advanced_tests {
             &policy,
             &collection,
             ASSET_GOLD,
+            1,
             &admin_cap,
             test.ctx(),
         );
@@ -2592,6 +2595,7 @@ module triex::integration_multicoin_pool_advanced_tests {
             &policy,
             &collection,
             ASSET_GOLD,
+            1,
             creation_fee,
             test.ctx(),
         );
@@ -2618,6 +2622,7 @@ module triex::integration_multicoin_pool_advanced_tests {
             &policy,
             &collection,
             ASSET_SILVER,
+            1,
             creation_fee,
             test.ctx(),
         );

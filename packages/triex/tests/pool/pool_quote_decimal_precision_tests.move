@@ -135,6 +135,7 @@ module triex::pool_quote_decimal_precision_tests {
             &policy,
             9,
             quote_decimals,
+            1,
             &admin_cap,
             test.ctx(),
         );

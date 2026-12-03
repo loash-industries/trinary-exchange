@@ -6059,6 +6059,7 @@ module triex::pool_test_utils {
                     &policy,
                     TEST_BASE_DECIMALS,
                     TEST_QUOTE_DECIMALS,
+                    1,
                     &admin_cap,
                     test.ctx(),
                 );
@@ -6087,6 +6088,7 @@ module triex::pool_test_utils {
                     &policy,
                     TEST_BASE_DECIMALS,
                     TEST_QUOTE_DECIMALS,
+                    1,
                     mint_for_testing<CRED>(
                         constants::pool_creation_fee(),
                         test.ctx(),
