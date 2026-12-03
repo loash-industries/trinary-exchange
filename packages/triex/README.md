@@ -59,45 +59,22 @@ The public entry points live in `triex::pool` and
   pools take both coins' `coin_registry::Currency` and reject a pair whose
   decimals are more than 9 apart, the widest gap a `u64` price can encode. A
   coin still on legacy `CoinMetadata` needs a one-time, permissionless
-  `coin_registry::migrate_legacy_metadata` first. Both pool kinds take a
-  `tick_size` at creation — see [Tick size](#tick-size).
+  `coin_registry::migrate_legacy_metadata` first.
 - **Orders** — `place_limit_order`, `place_market_order`, `modify_order`,
   `cancel_order`, `cancel_orders`, `cancel_all_orders`. Limit orders support
   the restrictions `NO_RESTRICTION`, `IMMEDIATE_OR_CANCEL`, `FILL_OR_KILL`,
   and `POST_ONLY`, plus self-matching options (allow, cancel-taker,
-  cancel-maker) and expiry timestamps. A limit price must be a multiple of the
-  pool's tick size.
+  cancel-maker) and expiry timestamps.
 - **Swaps** — `swap_exact_base_for_quote`, `swap_exact_quote_for_base`, and
   `..._with_trading_account` variants for one-shot taker trades without
   maintaining resting orders.
 - **Settlement** — `withdraw_settled_amounts` (and a
   `withdraw_settled_amounts_permissionless` variant) to move settled funds
   from the pool back to a `TradingAccount`.
-- **Queries** — `tick_size`, `mid_price`, `get_quantity_out`, `get_level2_range`,
+- **Queries** — `mid_price`, `get_quantity_out`, `get_level2_range`,
   `get_level2_ticks_from_mid`, `account_open_orders`, `locked_balance`,
   `vault_balances`, and paginated order iteration via
   `triex::order_query` (`OrderPage`).
-
-### Tick size
-
-Every pool has a tick size: the increment its limit prices move in. It is passed
-to `create_permissionless_pool` / `create_pool_admin`, stored on the pool's book,
-reported by `tick_size()` and on the `PoolCreated` / `MultiCoinPoolCreated`
-event, and never changes.
-
-- **Units.** The tick is in the same raw units as an order's `price`. On a
-  multicoin pool that is raw quote units per unit of the asset: against a
-  6-decimal quote, a tick of `10_000` is 0.01. On a coin pool a price is
-  `P_human * 10^(Dq - Db + 9)`, so the same holds once the exponent is applied:
-  for a 9-decimal base against a 6-decimal quote, `10_000` is again 0.01.
-- **Valid ticks.** A power of ten no larger than `MAX_PRICE` (`1`, `10`, …,
-  `10^18`); anything else aborts creation with `book::EInvalidTickSize`. A tick
-  of `1` admits every price.
-- **What is checked.** Every limit order — resting or not, so an
-  immediate-or-cancel or fill-or-kill order too — must be priced at a whole
-  multiple of the tick, or it aborts with `order_info::EOrderPriceNotOnTick`.
-  Market orders and swaps are exempt: they carry no price of their own and fill
-  at each maker's price, which is on the grid already.
 
 ### Fees
 

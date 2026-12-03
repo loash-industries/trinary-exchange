@@ -106,7 +106,7 @@ module triex::admission_window_test_utils {
     }
 
     fun new_book(f: Fixture, ctx: &mut TxContext): Book {
-        if (f.coin) book::empty(1, ctx) else book::empty_multicoin(1, ctx)
+        if (f.coin) book::empty(ctx) else book::empty_multicoin(ctx)
     }
 
     // === Price helpers, written once and reused per side ===

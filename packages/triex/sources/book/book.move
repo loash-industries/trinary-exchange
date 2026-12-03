@@ -48,8 +48,6 @@ module triex::book {
     const EInvalidPriceRange: u64 = 3;
     const EInvalidTicks: u64 = 4;
     const ENewQuantityMustBeLessThanOriginal: u64 = 7;
-    /// A pool's tick size must be a power of ten no larger than `MAX_PRICE`.
-    const EInvalidTickSize: u64 = 8;
     // Note: there is no book-level "order not found" code here. A cancel, modify
     // or lookup of an absent id aborts inside `big_vector` with its own
     // `ENotFound`, because the id *is* the storage key — the book never searches
@@ -64,8 +62,6 @@ module triex::book {
     public fun invalid_ticks(): u64 { EInvalidTicks }
 
     public fun new_quantity_must_be_less_than_original(): u64 { ENewQuantityMustBeLessThanOriginal }
-
-    public fun invalid_tick_size(): u64 { EInvalidTickSize }
 
     /// === Top-of-book buffer ===
     /// Each side keeps its best `HOT_CAPACITY` orders inline in the `Book` and the
@@ -134,11 +130,6 @@ module triex::book {
         // pools, where price = human × QUOTE_UNIT × FLOAT_SCALING / BASE_UNIT, and 1
         // for multicoin pools, where price = human × QUOTE_UNIT with no division.
         price_scaling: u64,
-        // Price increment, in the same raw units as an order's `price`: a limit
-        // order's price must be a whole multiple of it. Chosen at pool creation and
-        // never changed, so every order on the book is on the same grid. 1 admits
-        // every price.
-        tick_size: u64,
     }
 
     /// A position in one side of the book.
@@ -306,8 +297,7 @@ module triex::book {
 
     /// The coin-pool book: `price_scaling = FLOAT_SCALING`. Multicoin pools use
     /// `empty_multicoin`.
-    public(package) fun empty(tick_size: u64, ctx: &mut TxContext): Book {
-        assert_valid_tick_size(tick_size);
+    public(package) fun empty(ctx: &mut TxContext): Book {
         Book {
             bids: big_vector::empty(
                 constants::max_slice_size(),
@@ -324,7 +314,6 @@ module triex::book {
             next_bid_order_id: constants::start_bid_order_id(),
             next_ask_order_id: constants::start_ask_order_id(),
             price_scaling: constants::float_scaling(),
-            tick_size,
         }
     }
 
@@ -332,26 +321,11 @@ module triex::book {
         self.price_scaling
     }
 
-    public(package) fun tick_size(self: &Book): u64 {
-        self.tick_size
-    }
-
-    /// A tick size must be a power of ten, so a pool prices to a whole number of
-    /// decimal places, and no larger than `MAX_PRICE`, since no valid price is a
-    /// multiple of a larger one. `is_power_of_ten` is false for zero, which also
-    /// keeps the `%` in `validate_inputs` from dividing by zero.
-    fun assert_valid_tick_size(tick_size: u64) {
-        assert!(
-            math::is_power_of_ten(tick_size) && tick_size <= constants::max_price(),
-            invalid_tick_size(),
-        );
-    }
-
     /// Creates a new order.
     /// Order is matched against the book and injected into the book if necessary.
     /// If order is IOC or fully executed, it will not be injected.
     public(package) fun create_order(self: &mut Book, order_info: &mut OrderInfo, timestamp: u64) {
-        order_info.validate_inputs(self.tick_size, timestamp);
+        order_info.validate_inputs(timestamp);
         // The id is derived from the order's own price, so it is only well-formed
         // once `validate_inputs` has bounded the price at `MAX_PRICE` — the widest
         // value bits 64..126 of the key can hold.
@@ -629,8 +603,7 @@ module triex::book {
     }
 
     /// The multicoin book: `price_scaling = 1`. Coin pools use `empty`.
-    public(package) fun empty_multicoin(tick_size: u64, ctx: &mut TxContext): Book {
-        assert_valid_tick_size(tick_size);
+    public(package) fun empty_multicoin(ctx: &mut TxContext): Book {
         Book {
             bids: big_vector::empty(
                 constants::max_slice_size(),
@@ -647,7 +620,6 @@ module triex::book {
             next_bid_order_id: constants::start_bid_order_id(),
             next_ask_order_id: constants::start_ask_order_id(),
             price_scaling: 1,
-            tick_size,
         }
     }
 
@@ -1002,7 +974,6 @@ module triex::book {
             next_bid_order_id: constants::start_bid_order_id(),
             next_ask_order_id: constants::start_ask_order_id(),
             price_scaling,
-            tick_size: 1,
         }
     }
 
@@ -1018,7 +989,6 @@ module triex::book {
             next_bid_order_id: _,
             next_ask_order_id: _,
             price_scaling: _,
-            tick_size: _,
         } = self;
         bids.drop();
         asks.drop();

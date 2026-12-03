@@ -387,7 +387,6 @@ module triex::trading_halt_tests {
             &policy,
             &base_currency,
             &quote_currency,
-            1,
             mint_for_testing<CRED>(constants::pool_creation_fee(), test.ctx()),
             test.ctx(),
         );
@@ -862,7 +861,6 @@ module triex::trading_halt_tests {
             &policy,
             &collection,
             ASSET_IRON,
-            1,
             mint_for_testing<CRED>(constants::pool_creation_fee(), test.ctx()),
             test.ctx(),
         );

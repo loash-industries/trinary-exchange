@@ -123,7 +123,7 @@ module triex::order_info_coverage_tests {
             100,
             false,
         );
-        info.validate_inputs(1, 101);
+        info.validate_inputs(101);
     }
 
     #[test]
@@ -135,7 +135,7 @@ module triex::order_info_coverage_tests {
             constants::max_u64(),
             false,
         );
-        info.validate_inputs(1, 0);
+        info.validate_inputs(0);
     }
 
     #[test]
@@ -147,7 +147,7 @@ module triex::order_info_coverage_tests {
             constants::max_u64(),
             true,
         );
-        info.validate_inputs(1, 0);
+        info.validate_inputs(0);
     }
 
     /// An unfilled limit order of `quantity` at `price`, so its remainder is the
@@ -224,13 +224,13 @@ module triex::order_info_coverage_tests {
     /// rests, and a taker priced at the extreme never does. An order far past it
     /// still validates, on both scalings.
     fun validate_does_not_bound_value() {
-        unfilled(constants::max_price(), constants::max_u64(), true, 1).validate_inputs(1, 0);
+        unfilled(constants::max_price(), constants::max_u64(), true, 1).validate_inputs(0);
         unfilled(
             constants::max_price(),
             constants::max_u64(),
             true,
             constants::float_scaling(),
-        ).validate_inputs(1, 0);
+        ).validate_inputs(0);
     }
 
     #[test]

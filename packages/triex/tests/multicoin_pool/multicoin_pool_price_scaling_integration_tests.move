@@ -577,7 +577,6 @@ module triex::integration_multicoin_pool_price_scaling_tests {
                 &policy,
                 &collection,
                 ASSET_GOLD,
-                1,
                 &admin_cap,
                 test.ctx(),
             );
@@ -742,7 +741,6 @@ module triex::integration_multicoin_pool_price_scaling_tests {
                 &policy,
                 &collection,
                 ASSET_GOLD,
-                1,
                 &admin_cap,
                 test.ctx(),
             );
@@ -893,7 +891,6 @@ module triex::integration_multicoin_pool_price_scaling_tests {
                 &policy,
                 &collection,
                 ASSET_GOLD,
-                1,
                 &admin_cap,
                 test.ctx(),
             );

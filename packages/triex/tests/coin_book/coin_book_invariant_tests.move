@@ -142,7 +142,7 @@ module triex::coin_book_invariant_tests {
     /// every operation on both sides.
     fun churn(seed_init: u64, ops: u64, band: u64) {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
         let mut seed = seed_init;
 
         let mut live_bids = vector[];
@@ -286,7 +286,7 @@ module triex::coin_book_invariant_tests {
     /// settles into.
     fun deep_side_best_price_last() {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
 
         let mut i = 0;
         while (i < 300) {
@@ -313,7 +313,7 @@ module triex::coin_book_invariant_tests {
     /// orders all go behind it once it is full.
     fun deep_side_worst_price_last() {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
 
         let mut i = 0;
         while (i < 300) {
@@ -336,7 +336,7 @@ module triex::coin_book_invariant_tests {
     /// flat vector this book replaced could not have reached much beyond.
     fun tree_gains_a_level() {
         let mut test = begin(OWNER);
-        let mut book = book::empty(1, test.ctx());
+        let mut book = book::empty(test.ctx());
 
         // Flush the transaction periodically: a thousand `OrderPlaced` events
         // held in one transaction exhaust the Move test harness's memory limit

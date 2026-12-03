@@ -61,7 +61,7 @@ module triex::book_tests {
     fun bid_dry_run_reserves_exactly_the_fee_that_settles() {
         let mut test = begin(OWNER);
         let ctx = test.ctx();
-        let mut b = book::empty_multicoin(1, ctx);
+        let mut b = book::empty_multicoin(ctx);
         // One deep ask, priced so a single level absorbs the whole input. One
         // base unit costs `price` raw quote units on this book.
         let price = 1_000;
@@ -99,7 +99,7 @@ module triex::book_tests {
     fun a_round_trip_costs_exactly_two_taker_fees() {
         let mut test = begin(OWNER);
         let ctx = test.ctx();
-        let mut b = book::empty_multicoin(1, ctx);
+        let mut b = book::empty_multicoin(ctx);
         let price = 1_000;
         rest(&mut b, price, 10_000_000_000, false);
 
@@ -108,7 +108,7 @@ module triex::book_tests {
         let (base_out, quote_left) = b.get_quantity_out(0, input, taker_rate, 0);
 
         // Sell the base straight back into a bid at the same price.
-        let mut b2 = book::empty_multicoin(1, test.ctx());
+        let mut b2 = book::empty_multicoin(test.ctx());
         rest(&mut b2, price, 10_000_000_000, true);
         let (base_left, quote_out) = b2.get_quantity_out(base_out, 0, taker_rate, 0);
         assert!(base_left == 0, 0);
@@ -167,7 +167,7 @@ module triex::book_tests {
     /// the events report add up to it.
     fun a_sweep_of_small_fills_pays_the_fee_on_their_sum() {
         let mut test = begin(OWNER);
-        let mut b = book::empty_multicoin(1, test.ctx());
+        let mut b = book::empty_multicoin(test.ctx());
         DUST_LEVELS.do!(|_| rest(&mut b, DUST_PRICE, 1, false));
 
         let oi = take(&mut b, DUST_LEVELS, true);
@@ -189,7 +189,7 @@ module triex::book_tests {
     /// raw quote owing 20, where pricing level by level read the fee as zero.
     fun bid_dry_run_on_fragmented_liquidity_matches_settlement() {
         let mut test = begin(OWNER);
-        let mut b = book::empty_multicoin(1, test.ctx());
+        let mut b = book::empty_multicoin(test.ctx());
         DUST_LEVELS.do!(|_| rest(&mut b, DUST_PRICE, 1, false));
 
         let input = 2_000;
