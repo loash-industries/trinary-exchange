@@ -26,6 +26,7 @@ module triex::adapter_pin_tests {
     use sui::{address, event, package::{Self, UpgradeCap}, test_scenario::{Scenario, begin, end}};
     use token::cred::CRED;
     use triex::{
+        constants,
         fee_policy::{Self, FeePolicy, OperatorAdapterAuthorized, OperatorPayouts},
         registry::{Self, TriexAdminCap}
     };
@@ -268,6 +269,7 @@ module triex::adapter_pin_tests {
             vector[22_000_000],
             vector[18_000_000],
             2_000,
+            constants::max_price_sig_figs(),
             &cap,
             test.ctx(),
         );
@@ -288,6 +290,7 @@ module triex::adapter_pin_tests {
             vector[11_000_000],
             vector[9_000_000],
             2_000,
+            constants::max_price_sig_figs(),
             &cap,
             test.ctx(),
         );

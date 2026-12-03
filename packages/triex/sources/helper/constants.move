@@ -6,6 +6,10 @@ module triex::constants {
     const MAX_U64: u64 = ((1u128 << 64) - 1) as u64;
     const MIN_PRICE: u64 = 1;
     const MAX_PRICE: u64 = ((1u128 << 63) - 1) as u64;
+    // The most significant figures a price can have: `MAX_PRICE` is a 19-digit
+    // number. As a price precision it is the widest there is, and restricts
+    // nothing.
+    const MAX_PRICE_SIG_FIGS: u8 = 19;
     const DEFAULT_STAKE_REQUIRED: u64 = 100_000_000_000; // 100 CRED // #feat:stake
     const HALF: u64 = 500_000_000;
     const CRED_UNIT: u64 = 1_000_000;
@@ -183,6 +187,10 @@ module triex::constants {
 
     public fun max_price(): u64 {
         MAX_PRICE
+    }
+
+    public fun max_price_sig_figs(): u8 {
+        MAX_PRICE_SIG_FIGS
     }
 
     // #feat:stake

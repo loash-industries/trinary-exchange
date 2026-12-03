@@ -324,8 +324,15 @@ module triex::book {
     /// Creates a new order.
     /// Order is matched against the book and injected into the book if necessary.
     /// If order is IOC or fully executed, it will not be injected.
-    public(package) fun create_order(self: &mut Book, order_info: &mut OrderInfo, timestamp: u64) {
-        order_info.validate_inputs(timestamp);
+    /// `price_sig_figs` is the price precision the order is held to; the book
+    /// stores none of its own, see `order_info::validate_inputs`.
+    public(package) fun create_order(
+        self: &mut Book,
+        order_info: &mut OrderInfo,
+        price_sig_figs: u8,
+        timestamp: u64,
+    ) {
+        order_info.validate_inputs(price_sig_figs, timestamp);
         // The id is derived from the order's own price, so it is only well-formed
         // once `validate_inputs` has bounded the price at `MAX_PRICE` — the widest
         // value bits 64..126 of the key can hold.

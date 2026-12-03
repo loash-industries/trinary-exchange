@@ -64,17 +64,44 @@ The public entry points live in `triex::pool` and
   `cancel_order`, `cancel_orders`, `cancel_all_orders`. Limit orders support
   the restrictions `NO_RESTRICTION`, `IMMEDIATE_OR_CANCEL`, `FILL_OR_KILL`,
   and `POST_ONLY`, plus self-matching options (allow, cancel-taker,
-  cancel-maker) and expiry timestamps.
+  cancel-maker) and expiry timestamps. A limit price may carry only as many
+  significant figures as the pool's fee class allows — see
+  [Price precision](#price-precision).
 - **Swaps** — `swap_exact_base_for_quote`, `swap_exact_quote_for_base`, and
   `..._with_trading_account` variants for one-shot taker trades without
   maintaining resting orders.
 - **Settlement** — `withdraw_settled_amounts` (and a
   `withdraw_settled_amounts_permissionless` variant) to move settled funds
   from the pool back to a `TradingAccount`.
-- **Queries** — `mid_price`, `get_quantity_out`, `get_level2_range`,
-  `get_level2_ticks_from_mid`, `account_open_orders`, `locked_balance`,
-  `vault_balances`, and paginated order iteration via
+- **Queries** — `price_sig_figs`, `mid_price`, `get_quantity_out`,
+  `get_level2_range`, `get_level2_ticks_from_mid`, `account_open_orders`,
+  `locked_balance`, `vault_balances`, and paginated order iteration via
   `triex::order_query` (`OrderPage`).
+
+### Price precision
+
+A limit price may have at most a set number of significant figures. At four,
+`1_234_000` is a valid price and `1_234_500` is not. The step between two valid
+prices therefore scales with the price: between 0.01% and 0.1% of it at four
+figures, whether the price is 0.05 or 50,000. A price with no more digits than
+the precision is always valid, since nothing is finer than one raw unit.
+
+- **Who sets it.** The admin, per pricing class, on the shared `FeePolicy` the
+  order already reads for its rates. Pools store nothing and creators choose
+  nothing. `fee_policy::bootstrap_quote` starts coin pools at 5 figures and
+  multicoin pools at 4. `19` is every digit a price can have, and restricts
+  nothing.
+- **Changing it.** `fee_policy::update_class_price_sig_figs` stages a change for
+  the next epoch, for every pool of the class. A single pool gets a precision of
+  its own by being moved to a class that has one.
+- **What is checked.** Every limit order when it is placed, resting or not, so
+  an immediate-or-cancel or fill-or-kill order too; an over-precise price aborts
+  with `order_info::EOrderPriceTooPrecise`. Market orders and swaps are exempt:
+  they carry no price of their own and fill at each maker's price. An order
+  already resting is never checked again, so it outlives a tighter precision.
+- **Reading it.** `price_sig_figs` on either pool, or
+  `fee_policy::price_sig_figs(class_id, epoch)`; ask for the next epoch to see a
+  staged change. Changes are announced with `ClassPriceSigFigsUpdated`.
 
 ### Fees
 

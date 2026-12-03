@@ -75,7 +75,7 @@ module triex::book_edge_case_tests {
 
     fun rest_qty(book: &mut Book, price: u64, quantity: u64, is_bid: bool): u128 {
         let mut info = order(constants::no_restriction(), price, quantity, is_bid);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -84,7 +84,7 @@ module triex::book_edge_case_tests {
     fun take(book: &mut Book, quantity: u64, taker_is_bid: bool): OrderInfo {
         let price = if (taker_is_bid) constants::max_price() else constants::min_price();
         let mut info = order(constants::immediate_or_cancel(), price, quantity, taker_is_bid);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         info
     }
@@ -311,7 +311,7 @@ module triex::book_edge_case_tests {
 
         rest(&mut book, level(), false);
         let mut info = order(constants::post_only(), level(), qty(), true);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         abort 0
     }
@@ -325,7 +325,7 @@ module triex::book_edge_case_tests {
 
         rest(&mut book, level() + 10, false);
         let mut info = order(constants::post_only(), level(), qty(), true);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
         assert!(hot_len(&book, true) == 1);
 
@@ -341,7 +341,7 @@ module triex::book_edge_case_tests {
 
         rest(&mut book, level(), false);
         let mut info = order(constants::fill_or_kill(), constants::max_price(), qty() * 5, true);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         abort 0
     }
@@ -356,7 +356,7 @@ module triex::book_edge_case_tests {
         rest(&mut book, level(), false);
 
         let mut info = order(constants::fill_or_kill(), constants::max_price(), qty() * 2, true);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(!info.order_inserted());
         assert!(info.executed_quantity() == qty() * 2);
         assert!(book.side_is_empty(false));
@@ -395,7 +395,7 @@ module triex::book_edge_case_tests {
 
         rest(&mut book, level(), false);
         let mut info = order(constants::no_restriction(), level(), qty() * 3, true);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         assert!(info.executed_quantity() == qty());
         assert!(info.order_inserted());
@@ -649,7 +649,7 @@ module triex::book_edge_case_tests {
             qty() * 100,
             true,
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         assert!(info.executed_quantity() == qty() * 5);
         assert!(book.side_length(false) == 15);
@@ -709,7 +709,7 @@ module triex::book_edge_case_tests {
             false,
             10,
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         // At exactly t = 10 the order fills normally.
         let mut taker = order(
@@ -718,7 +718,7 @@ module triex::book_edge_case_tests {
             qty(),
             true,
         );
-        book.create_order(&mut taker, 10);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 10);
         assert!(taker.executed_quantity() == qty());
         assert!(!taker.fills()[0].expired());
 
@@ -742,7 +742,7 @@ module triex::book_edge_case_tests {
             false,
             10,
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         let mut taker = order(
             constants::immediate_or_cancel(),
@@ -750,7 +750,7 @@ module triex::book_edge_case_tests {
             qty(),
             true,
         );
-        book.create_order(&mut taker, 11);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 11);
 
         assert!(taker.executed_quantity() == 0);
         assert!(taker.fills().length() == 1);
@@ -779,7 +779,7 @@ module triex::book_edge_case_tests {
                 false,
                 10,
             );
-            book.create_order(&mut info, 0);
+            book.create_order(&mut info, constants::max_price_sig_figs(), 0);
             i = i + 1;
         };
         assert!(book.side_length(false) == 25);
@@ -790,7 +790,7 @@ module triex::book_edge_case_tests {
             qty(),
             true,
         );
-        book.create_order(&mut taker, 11);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 11);
 
         assert!(taker.executed_quantity() == 0);
         assert!(book.side_is_empty(false));
@@ -818,7 +818,7 @@ module triex::book_edge_case_tests {
             false,
             constants::max_u64(),
         );
-        book.create_order(&mut theirs_info, 0);
+        book.create_order(&mut theirs_info, constants::max_price_sig_figs(), 0);
         let theirs = theirs_info.order_id();
 
         let mut taker = order_for(
@@ -830,7 +830,7 @@ module triex::book_edge_case_tests {
             true,
             constants::max_u64(),
         );
-        book.create_order(&mut taker, 0);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
 
         // The maker was retired rather than matched, and the taker went on to fill
         // against the order behind it.
@@ -860,7 +860,7 @@ module triex::book_edge_case_tests {
             true,
             constants::max_u64(),
         );
-        book.create_order(&mut taker, 0);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
 
         abort 0
     }
@@ -953,7 +953,7 @@ module triex::book_edge_case_tests {
                 false,
                 5,
             );
-            book.create_order(&mut info, 0);
+            book.create_order(&mut info, constants::max_price_sig_figs(), 0);
             i = i + 1;
         };
         let live_ask = rest(&mut book, level() + 500, false);
@@ -1127,7 +1127,7 @@ module triex::book_edge_case_tests {
             base_out,
             true,
         );
-        book.create_order(&mut taker, 0);
+        book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
         assert!(taker.executed_quantity() == base_out);
         assert!(taker.fills().length() > hot_len(&book, false) || base_out > 0);
 
