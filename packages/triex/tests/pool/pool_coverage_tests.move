@@ -94,6 +94,7 @@ module triex::pool_coverage_tests {
             &policy,
             &base_currency,
             &quote_currency,
+            1,
             mint_for_testing<CRED>(fee, test.ctx()),
             test.ctx(),
         );

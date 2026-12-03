@@ -116,7 +116,7 @@ module triex::book_edge_case_tests {
     /// consults neither the buffer's contents nor the tree's.
     fun first_order_on_each_side() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         assert!(book.side_is_empty(true));
         assert!(book.side_is_empty(false));
@@ -145,7 +145,7 @@ module triex::book_edge_case_tests {
     /// before the last of those.
     fun capacity_boundary_step_by_step() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < hot_capacity() - 1) {
@@ -173,7 +173,7 @@ module triex::book_edge_case_tests {
     /// better order to make room for a worse one.
     fun order_behind_a_full_buffer_does_not_spill_it() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < hot_capacity()) {
@@ -197,7 +197,7 @@ module triex::book_edge_case_tests {
     /// later sequence, which is strictly worse, so it belongs behind.
     fun admission_boundary_against_the_tree_best() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Build, then sweep the buffer away, leaving a tree-only ask side.
         let mut i = 0;
@@ -238,7 +238,7 @@ module triex::book_edge_case_tests {
     /// Quantities are 1 here so nothing overflows the `qty x price` product.
     fun price_extremes_encode_and_order() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // The two extremes on one side cover the whole price range, so they cross
         // anything placed opposite them. Each side therefore gets its own book;
@@ -256,7 +256,7 @@ module triex::book_edge_case_tests {
         assert!(max_ask > min_ask);
         book.drop_for_testing();
 
-        let mut bid_book = book::empty_multicoin(test.ctx());
+        let mut bid_book = book::empty_multicoin(1, test.ctx());
         let min_bid = rest_qty(&mut bid_book, constants::min_price(), 1, true);
         let max_bid = rest_qty(&mut bid_book, constants::max_price(), 1, true);
         assert!(side(&bid_book, true) == vector[max_bid, min_bid]);
@@ -279,7 +279,7 @@ module triex::book_edge_case_tests {
     /// as one side's orders appearing in the other.
     fun both_sides_loaded_stay_separate() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut bids = vector[];
         let mut asks = vector[];
@@ -307,7 +307,7 @@ module triex::book_edge_case_tests {
     /// A POST_ONLY that would take liquidity must abort rather than rest or fill.
     fun post_only_that_crosses_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         let mut info = order(constants::post_only(), level(), qty(), true);
@@ -321,7 +321,7 @@ module triex::book_edge_case_tests {
     /// must land inline, since it is the new best of its side.
     fun post_only_at_the_touch_rests() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level() + 10, false);
         let mut info = order(constants::post_only(), level(), qty(), true);
@@ -337,7 +337,7 @@ module triex::book_edge_case_tests {
     /// A FOK larger than the book can fill must abort, leaving nothing behind.
     fun fok_that_cannot_fill_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         let mut info = order(constants::fill_or_kill(), constants::max_price(), qty() * 5, true);
@@ -350,7 +350,7 @@ module triex::book_edge_case_tests {
     /// A FOK that the book can fill exactly: it executes and does not rest.
     fun fok_that_fills_exactly_does_not_rest() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         rest(&mut book, level(), false);
@@ -371,7 +371,7 @@ module triex::book_edge_case_tests {
     /// remainder must not be injected.
     fun ioc_remainder_is_not_injected() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         let taker = take(&mut book, qty() * 4, true);
@@ -391,7 +391,7 @@ module triex::book_edge_case_tests {
     /// original arrival, not by when the match finished.
     fun crossing_limit_rests_its_remainder() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         let mut info = order(constants::no_restriction(), level(), qty() * 3, true);
@@ -415,7 +415,7 @@ module triex::book_edge_case_tests {
     /// genuinely empty in both stores, not merely reading as empty.
     fun cancelling_the_only_order_empties_the_side() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let b = rest(&mut book, level(), true);
         let a = rest(&mut book, level() * 2, false);
@@ -439,7 +439,7 @@ module triex::book_edge_case_tests {
     /// buffer's worst, the tree's best and the tree's worst.
     fun cancelling_the_four_seam_positions() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -475,7 +475,7 @@ module triex::book_edge_case_tests {
     /// of the usual drain, so the tree empties before the buffer does.
     fun cancelling_from_the_back_forwards() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 40) {
@@ -502,7 +502,7 @@ module triex::book_edge_case_tests {
     /// lookup falls through to the tree, which has nothing to find.
     fun cancelling_from_an_empty_book_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         book.cancel_order(1u128 << 100);
 
@@ -513,7 +513,7 @@ module triex::book_edge_case_tests {
     /// Cancelling the same order twice.
     fun cancelling_twice_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let id = rest(&mut book, level(), true);
         let first = book.cancel_order(id);
@@ -527,7 +527,7 @@ module triex::book_edge_case_tests {
     /// Cancelling an order a fill already retired.
     fun cancelling_a_filled_order_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let id = rest(&mut book, level(), false);
         take(&mut book, qty(), true);
@@ -542,7 +542,7 @@ module triex::book_edge_case_tests {
     /// top bit, so this routes to an empty bid store rather than finding the ask.
     fun cancelling_on_the_wrong_side_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         // A well-formed bid key (top bit clear) that was never issued.
@@ -557,7 +557,7 @@ module triex::book_edge_case_tests {
     /// Taking against an empty side produces no fills and rests nothing.
     fun taking_against_an_empty_side_does_nothing() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let taker = take(&mut book, qty(), true);
         assert!(taker.executed_quantity() == 0);
@@ -574,7 +574,7 @@ module triex::book_edge_case_tests {
     /// empties to the last order and the tree is not entered at all.
     fun sweep_stopping_exactly_on_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 30) {
@@ -601,7 +601,7 @@ module triex::book_edge_case_tests {
         let mut short_by = 0u64;
         while (short_by < 2) {
             let mut test = begin(OWNER);
-            let mut book = book::empty_multicoin(test.ctx());
+            let mut book = book::empty_multicoin(1, test.ctx());
 
             let mut i = 0;
             while (i < 30) {
@@ -634,7 +634,7 @@ module triex::book_edge_case_tests {
     /// cannot pay for, leaving the rest of the side intact.
     fun taker_stops_where_the_price_stops_crossing() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 20) {
@@ -665,7 +665,7 @@ module triex::book_edge_case_tests {
     /// correctly ordered.
     fun sweep_stops_at_the_fill_limit() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let max_fills = constants::max_fills();
         let depth = max_fills + 10;
@@ -698,7 +698,7 @@ module triex::book_edge_case_tests {
     /// `timestamp > expire_timestamp`, so the boundary belongs to the maker.
     fun maker_expiring_on_the_timestamp_is_still_live() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut info = order_for(
             ACCOUNT,
@@ -731,7 +731,7 @@ module triex::book_edge_case_tests {
     /// taker gets nothing, and the side is left empty.
     fun maker_expired_by_one_tick_is_retired_unfilled() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut info = order_for(
             ACCOUNT,
@@ -766,7 +766,7 @@ module triex::book_edge_case_tests {
     /// terminate, rather than stalling on the first one it cannot fill.
     fun a_side_of_only_expired_orders_drains() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 25) {
@@ -805,7 +805,7 @@ module triex::book_edge_case_tests {
     /// trading with its own account, and the orders behind it stay reachable.
     fun self_match_cancel_maker_retires_the_maker() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // The taker's own resting ask, then someone else's behind it.
         let mine = rest(&mut book, level(), false);
@@ -848,7 +848,7 @@ module triex::book_edge_case_tests {
     /// `cancel_taker` self-matching aborts the whole transaction on contact.
     fun self_match_cancel_taker_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), false);
         let mut taker = order_for(
@@ -871,7 +871,7 @@ module triex::book_edge_case_tests {
     /// Modifying to the same quantity is not a reduction.
     fun modify_to_the_same_quantity_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let id = rest(&mut book, level(), true);
         book.modify_order(id, qty(), 0);
@@ -884,7 +884,7 @@ module triex::book_edge_case_tests {
     /// unwound.
     fun modify_below_filled_quantity_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let id = rest_qty(&mut book, level(), qty() * 4, false);
         take(&mut book, qty() * 3, true);
@@ -899,7 +899,7 @@ module triex::book_edge_case_tests {
     /// Modifying an order that is not there.
     fun modify_of_an_absent_order_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), true);
         book.modify_order(((level() as u128) << 64) + 99, 1, 0);
@@ -911,7 +911,7 @@ module triex::book_edge_case_tests {
     /// Reading an order that is not there.
     fun get_order_of_an_absent_order_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), true);
         book.get_order(((level() as u128) << 64) + 99);
@@ -925,7 +925,7 @@ module triex::book_edge_case_tests {
     /// `mid_price` needs both sides; one side alone is not a midpoint.
     fun mid_price_with_one_side_aborts() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         rest(&mut book, level(), true);
         book.mid_price(0);
@@ -938,7 +938,7 @@ module triex::book_edge_case_tests {
     /// *live* prices, including when the live best is behind the seam.
     fun mid_price_skips_expired_across_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Twenty short-dated asks in front of one live ask, so the live best sits
         // in the tree once the buffer is full of expired orders.
@@ -972,7 +972,7 @@ module triex::book_edge_case_tests {
     /// order, and the tick limit cuts the walk rather than the range.
     fun level2_aggregates_across_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         // Five orders on each of eight levels, best last, so the levels straddle
         // the buffer boundary.
@@ -1023,7 +1023,7 @@ module triex::book_edge_case_tests {
     /// side rather than stopping at the first order outside it.
     fun level2_range_skips_to_the_window() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 30) {
@@ -1058,7 +1058,7 @@ module triex::book_edge_case_tests {
     /// an empty book.
     fun level2_with_zero_ticks_aborts() {
         let mut test = begin(OWNER);
-        let book = book::empty_multicoin(test.ctx());
+        let book = book::empty_multicoin(1, test.ctx());
 
         book.get_level2_range_and_ticks(
             constants::min_price(),
@@ -1075,7 +1075,7 @@ module triex::book_edge_case_tests {
     /// An inverted range.
     fun level2_with_inverted_range_aborts() {
         let mut test = begin(OWNER);
-        let book = book::empty_multicoin(test.ctx());
+        let book = book::empty_multicoin(1, test.ctx());
 
         book.get_level2_range_and_ticks(level() + 10, level(), 5, false, 0);
 
@@ -1086,7 +1086,7 @@ module triex::book_edge_case_tests {
     /// `get_quantity_out` takes exactly one of base or quote; neither is invalid.
     fun quantity_out_with_neither_side_aborts() {
         let mut test = begin(OWNER);
-        let book = book::empty_multicoin(test.ctx());
+        let book = book::empty_multicoin(1, test.ctx());
 
         book.get_quantity_out(0, 0, 0, 0);
 
@@ -1097,7 +1097,7 @@ module triex::book_edge_case_tests {
     /// And both is invalid too.
     fun quantity_out_with_both_sides_aborts() {
         let mut test = begin(OWNER);
-        let book = book::empty_multicoin(test.ctx());
+        let book = book::empty_multicoin(1, test.ctx());
 
         book.get_quantity_out(1, 1, 0, 0);
 
@@ -1109,7 +1109,7 @@ module triex::book_edge_case_tests {
     /// including when the quote has to walk out of the buffer and into the tree.
     fun quantity_out_agrees_with_the_fill_across_the_seam() {
         let mut test = begin(OWNER);
-        let mut book = book::empty_multicoin(test.ctx());
+        let mut book = book::empty_multicoin(1, test.ctx());
 
         let mut i = 0;
         while (i < 30) {
@@ -1140,7 +1140,7 @@ module triex::book_edge_case_tests {
     /// aborting — a router quoting a dead market gets a zero, not a failure.
     fun quantity_out_on_an_empty_book_returns_the_input() {
         let mut test = begin(OWNER);
-        let book = book::empty_multicoin(test.ctx());
+        let book = book::empty_multicoin(1, test.ctx());
 
         let (base_out, quote_left) = book.get_quantity_out(0, 1_000, 0, 0);
         assert!(base_out == 0);

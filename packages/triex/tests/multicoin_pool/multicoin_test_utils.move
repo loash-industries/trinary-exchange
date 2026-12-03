@@ -122,6 +122,7 @@ module triex::integration_multicoin_test_utils {
             &policy,
             &collection,
             asset_id,
+            1,
             &admin_cap,
             test.ctx(),
         );
@@ -152,6 +153,7 @@ module triex::integration_multicoin_test_utils {
             &policy,
             6,
             6,
+            1,
             &admin_cap,
             test.ctx(),
         );

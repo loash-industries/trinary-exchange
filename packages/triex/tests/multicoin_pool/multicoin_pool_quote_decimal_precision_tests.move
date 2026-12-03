@@ -142,6 +142,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
             &policy,
             &collection,
             ASSET_GOLD,
+            1,
             &admin_cap,
             test.ctx(),
         );
