@@ -4,9 +4,11 @@
 /// exempt — is pinned on the book in `book_price_precision_tests`, and how a
 /// class stages a change in `fee_policy_price_precision_tests`. These pin what
 /// joins them: a pool holds its limit orders to the precision of its fee class,
-/// a change binds from the epoch it was staged for and not before, an order
-/// already resting is left alone, and a pool moved to another class takes that
-/// class's precision when the move lands.
+/// through both limit entry points; a change binds from the epoch it was staged
+/// for and not before; an order already resting is left alone, whether it fills,
+/// is cancelled or is modified; market orders and swaps trade whatever the
+/// precision; and a pool moved to another class takes that class's precision
+/// when the move lands.
 #[test_only]
 module triex::pool_price_precision_tests {
     use std::unit_test::{assert_eq, destroy};
@@ -24,7 +26,7 @@ module triex::pool_price_precision_tests {
         pool::Pool,
         pool_test_utils::{Self, standard_class},
         registry,
-        trading_account::TradingAccount,
+        trading_account::{TradingAccount, TradeCap},
         trading_account_tests::{create_acct_and_share_with_funds, USDC}
     };
 
@@ -131,6 +133,48 @@ module triex::pool_price_precision_tests {
         )
     }
 
+    /// A good-till-cancelled limit order for `QTY` through
+    /// `place_limit_order_with_quote_fees`, the other entry point that reaches
+    /// the precision check.
+    fun limit_with_quote_fees(
+        test: &mut Scenario,
+        trader: address,
+        m: &Market,
+        account_id: ID,
+        price: u64,
+        is_bid: bool,
+    ): OrderInfo {
+        test.next_tx(trader);
+        let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(m.pool_id);
+        let policy = test.take_shared<FeePolicy>();
+        let clock = test.take_shared<Clock>();
+        let mut account = test.take_shared_by_id<TradingAccount>(account_id);
+        let trade_cap = test.take_from_sender<TradeCap>();
+        let proof = account.generate_proof_as_trader(&policy, &trade_cap, test.ctx());
+
+        let info = pool.place_limit_order_with_quote_fees(
+            &policy,
+            &mut account,
+            &proof,
+            constants::no_restriction(),
+            constants::self_matching_allowed(),
+            price,
+            QTY,
+            is_bid,
+            constants::max_u64(),
+            &clock,
+            test.ctx(),
+        );
+
+        return_shared(pool);
+        return_shared(policy);
+        return_shared(clock);
+        return_shared(account);
+        test.return_to_sender(trade_cap);
+
+        info
+    }
+
     /// The quote one `QTY` trades for at `price`.
     fun quote_at(price: u64): u64 { QTY * price / constants::float_scaling() }
 
@@ -188,6 +232,21 @@ module triex::pool_price_precision_tests {
         let m = market_at(&mut test, SIG_FIGS);
 
         limit(&mut test, ALICE, &m, m.alice, PRICE + STEP / 2, false);
+
+        abort 0
+    }
+
+    #[test, expected_failure(abort_code = order_info::EOrderPriceTooPrecise)]
+    /// Paying fees in quote is the same check: a price on the step rests, one
+    /// past it is refused.
+    fun the_quote_fee_entry_point_holds_the_precision_too() {
+        let mut test = begin(OWNER);
+        let m = market_at(&mut test, SIG_FIGS);
+
+        let bid = limit_with_quote_fees(&mut test, ALICE, &m, m.alice, PRICE - STEP, true);
+        assert_eq!(bid.status(), constants::live());
+
+        limit_with_quote_fees(&mut test, ALICE, &m, m.alice, PRICE - 1, true);
 
         abort 0
     }
@@ -255,6 +314,36 @@ module triex::pool_price_precision_tests {
         let account = test.take_shared_by_id<TradingAccount>(m.alice);
         assert_eq!(pool.account_open_orders(&account).length(), 0);
         return_shared(account);
+        return_shared(pool);
+
+        end(test);
+    }
+
+    #[test]
+    /// Modifying keeps the order's price, so it is not checked again: an order
+    /// resting at a price the class no longer admits can still be cut down.
+    fun an_order_the_precision_no_longer_fits_can_be_modified() {
+        let mut test = begin(OWNER);
+        let m = market(&mut test);
+        let precise_bid = PRICE - 1_234;
+        let bid = limit(&mut test, ALICE, &m, m.alice, precise_bid, true);
+
+        stage(&mut test, SIG_FIGS);
+        test.next_epoch(OWNER);
+
+        pool_test_utils::modify_order<SUI, USDC>(
+            ALICE,
+            m.pool_id,
+            m.alice,
+            bid.order_id(),
+            QTY / 2,
+            &mut test,
+        );
+        test.next_tx(OWNER);
+        let pool = test.take_shared_by_id<Pool<SUI, USDC>>(m.pool_id);
+        let order = pool.get_order(bid.order_id());
+        assert_eq!(order.price(), precise_bid);
+        assert_eq!(order.quantity(), QTY / 2);
         return_shared(pool);
 
         end(test);
