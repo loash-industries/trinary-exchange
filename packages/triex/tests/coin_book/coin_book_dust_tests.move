@@ -59,7 +59,7 @@ module triex::coin_book_dust_tests {
     /// Rest a maker and return its order id.
     fun rest(book: &mut Book, price: u64, quantity: u64, is_bid: bool, ts: u64): u128 {
         let mut info = order(constants::no_restriction(), price, quantity, is_bid, false, ts);
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -75,7 +75,7 @@ module triex::coin_book_dust_tests {
             false,
             ts,
         );
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
 
         info
     }
@@ -85,7 +85,7 @@ module triex::coin_book_dust_tests {
     fun take_market(book: &mut Book, quantity: u64, is_bid: bool, ts: u64): OrderInfo {
         let price = if (is_bid) constants::max_price() else constants::min_price();
         let mut info = order(constants::immediate_or_cancel(), price, quantity, is_bid, true, ts);
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
 
         info
     }

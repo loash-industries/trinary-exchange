@@ -156,7 +156,7 @@ module triex::admission_window_test_utils {
 
     fun rest(f: Fixture, book: &mut Book, price: u64, is_bid: bool): u128 {
         let mut info = order(f, constants::no_restriction(), price, f.qty, is_bid);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -334,7 +334,7 @@ module triex::admission_window_test_utils {
                 f.qty,
                 !is_bid,
             );
-            book.create_order(&mut taker, 0);
+            book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
             assert!(taker.executed_quantity() == f.qty);
         } else {
             book.cancel_order(inline);
@@ -558,7 +558,7 @@ module triex::admission_window_test_utils {
                     f.qty * hot,
                     !is_bid,
                 );
-                book.create_order(&mut taker, 0);
+                book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
                 assert!(hot_len(&book, is_bid) == 0);
                 assert!(tree_len(&book, is_bid) > 0);
 
@@ -797,7 +797,7 @@ module triex::admission_window_test_utils {
                         total,
                         !is_bid,
                     );
-                    book.create_order(&mut taker, 0);
+                    book.create_order(&mut taker, constants::max_price_sig_figs(), 0);
                     assert!(taker.executed_quantity() == total);
                     assert!(hot_len(&book, is_bid) == 0);
                 } else {

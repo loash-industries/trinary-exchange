@@ -70,7 +70,7 @@ module triex::book_priority_tests {
             is_bid,
             constants::max_u64(),
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -84,7 +84,7 @@ module triex::book_priority_tests {
             is_bid,
             constants::max_u64(),
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -101,7 +101,7 @@ module triex::book_priority_tests {
             taker_is_bid,
             constants::max_u64(),
         );
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
 
         info
     }
@@ -532,7 +532,7 @@ module triex::book_priority_tests {
                 false,
                 expire,
             );
-            book.create_order(&mut info, 0);
+            book.create_order(&mut info, constants::max_price_sig_figs(), 0);
             assert!(info.order_inserted());
             i = i + 1;
         };

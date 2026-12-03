@@ -1433,6 +1433,16 @@ module triex::multicoin_pool {
         (base_quantity, quote_quantity, cred_quantity)
     }
 
+    /// The most significant figures a limit price on this pool may have right
+    /// now. Set by the admin on the pool's fee class, not on the pool.
+    public fun price_sig_figs<QuoteAsset>(
+        self: &MultiCoinPool<QuoteAsset>,
+        policy: &FeePolicy,
+        ctx: &TxContext,
+    ): u8 {
+        policy.price_sig_figs(self.load_inner().fee_class, ctx.epoch())
+    }
+
     /// The pricing class this pool belongs to in the shared `FeePolicy`.
     public fun pool_fee_class<QuoteAsset>(self: &MultiCoinPool<QuoteAsset>): u16 {
         self.load_inner().fee_class
@@ -1664,7 +1674,8 @@ module triex::multicoin_pool {
                 taker_fee_rate,
                 maker_fee_rate,
                 cancel_retention_bps,
-            ) = policy.resolve_with_retention(
+                price_sig_figs,
+            ) = policy.resolve_for_placement(
                 pool_inner.fee_class,
                 turnover,
                 ctx.epoch(),
@@ -1690,7 +1701,7 @@ module triex::multicoin_pool {
                 clock.timestamp_ms(),
                 pool_inner.book.price_scaling(),
             );
-            pool_inner.book.create_order(&mut order_info, clock.timestamp_ms());
+            pool_inner.book.create_order(&mut order_info, price_sig_figs, clock.timestamp_ms());
             let (settled, owed, fee_flows) = pool_inner
                 .state
                 .process_create(

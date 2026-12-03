@@ -549,6 +549,7 @@ module triex::version_gate_tests {
             vector[11_000_000],
             vector[9_000_000],
             2_000,
+            constants::max_price_sig_figs(),
             &cap,
             test.ctx(),
         );
@@ -566,6 +567,20 @@ module triex::version_gate_tests {
             vector[11_000_000],
             vector[9_000_000],
             2_000,
+            &cap,
+            test.ctx(),
+        );
+
+        abort 0
+    }
+
+    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
+    fun retiring_stops_update_class_price_sig_figs() {
+        let mut test = begin(OWNER);
+        let (mut policy, cap) = retired_policy(&mut test);
+        policy.update_class_price_sig_figs(
+            pool_test_utils::standard_class<USDC>(),
+            4,
             &cap,
             test.ctx(),
         );
@@ -875,6 +890,7 @@ module triex::version_gate_tests {
             vector[11_000_000],
             vector[9_000_000],
             2_000,
+            constants::max_price_sig_figs(),
             &admin_cap,
             test.ctx(),
         );

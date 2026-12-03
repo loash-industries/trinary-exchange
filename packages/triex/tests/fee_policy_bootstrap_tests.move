@@ -114,6 +114,34 @@ module triex::fee_policy_bootstrap_tests {
     }
 
     #[test]
+    /// The launch precision: five significant figures on coin pools, four on
+    /// multicoin pools, live from the first order like the ladder beside it.
+    fun bootstrap_sets_the_genesis_price_precision() {
+        let mut test = begin(OWNER);
+        let mut policy = fee_policy::create_for_testing(test.ctx());
+        let cap = registry::get_admin_cap_for_testing(test.ctx());
+        let payouts = fee_policy::create_pinned_payouts_for_testing(&cap, test.ctx());
+
+        policy.bootstrap_quote<CRED>(
+            &payouts,
+            COIN_CLASS,
+            MULTICOIN_CLASS,
+            SIX_DP,
+            &cap,
+            test.ctx(),
+        );
+
+        let epoch = test.ctx().epoch();
+        assert_eq!(policy.price_sig_figs(COIN_CLASS, epoch), 5);
+        assert_eq!(policy.price_sig_figs(MULTICOIN_CLASS, epoch), 4);
+
+        destroy(cap);
+        destroy(payouts);
+        destroy(policy);
+        end(test);
+    }
+
+    #[test]
     fun bootstrap_creates_both_classes_and_registers_defaults() {
         let mut test = begin(OWNER);
         let mut policy = fee_policy::create_for_testing(test.ctx());

@@ -367,6 +367,7 @@ module triex::trading_halt_tests {
             vector[11_000_000],
             vector[9_000_000],
             2_000,
+            constants::max_price_sig_figs(),
             &admin_cap,
             test.ctx(),
         );

@@ -726,7 +726,7 @@ module triex::order_info_tests {
         );
 
         order_info.set_order_id(1);
-        order_info.validate_inputs(0);
+        order_info.validate_inputs(constants::max_price_sig_figs(), 0);
 
         if (fill_limit_reached) {
             order_info.set_fill_limit_reached();

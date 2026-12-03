@@ -132,6 +132,7 @@ module triex::pool_test_utils {
             vector[DEFAULT_TAKER_FEE],
             vector[DEFAULT_MAKER_FEE],
             DEFAULT_CANCEL_RETENTION_BPS,
+            constants::max_price_sig_figs(),
             admin_cap,
             test.ctx(),
         );
@@ -142,6 +143,7 @@ module triex::pool_test_utils {
             vector[DEFAULT_TAKER_FEE_MULTICOIN],
             vector[DEFAULT_MAKER_FEE_MULTICOIN],
             DEFAULT_CANCEL_RETENTION_BPS,
+            constants::max_price_sig_figs(),
             admin_cap,
             test.ctx(),
         );

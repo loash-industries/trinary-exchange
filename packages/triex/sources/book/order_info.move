@@ -29,6 +29,9 @@ module triex::order_info {
     /// an order that never rests (IOC, FOK, market) is not checked, and a limit
     /// order whose executed part brings its remainder under the bound still rests.
     const EOrderValueOverflow: u64 = 9;
+    /// A limit order's price has more significant figures than the pool's fee
+    /// class allows.
+    const EOrderPriceTooPrecise: u64 = 10;
 
     // === Structs ===
     /// The result of offering one resting maker to a taker.
@@ -453,7 +456,13 @@ module triex::order_info {
     }
 
     /// Validates that the initial order created meets the pool requirements.
-    public(package) fun validate_inputs(order_info: &OrderInfo, timestamp: u64) {
+    /// `price_sig_figs` is the price precision of the pool's fee class, which the
+    /// pool resolves from the shared `FeePolicy` beside the order's rates.
+    public(package) fun validate_inputs(
+        order_info: &OrderInfo,
+        price_sig_figs: u8,
+        timestamp: u64,
+    ) {
         assert!(timestamp <= order_info.expire_timestamp, EInvalidExpireTimestamp);
         assert!(
             order_info.order_type >= constants::no_restriction() &&
@@ -469,6 +478,16 @@ module triex::order_info {
         order_info.price <= constants::max_price(),
             EOrderInvalidPrice,
         );
+        // A limit price carries at most `price_sig_figs` significant figures. The
+        // rule is on the order's own price, so it needs no reference price and no
+        // per-pool setting, and it means the same at any price level: the smallest
+        // step between two prices is a set fraction of the price.
+        //
+        // Every limit order is held to it, whether or not it goes on to rest, so
+        // makers and takers follow one rule. Market orders returned above: the
+        // price they carry is only a sentinel, and they fill at each maker's
+        // price, which passed this check when that maker was placed.
+        assert!(math::fits_sig_figs(order_info.price, price_sig_figs), EOrderPriceTooPrecise);
         // A resting order smaller than one quote unit's worth of base at its own
         // price can never produce a non-zero fill, since the matcher quantizes to
         // exactly this bound — it would sit on the book forever as unfillable dust.

@@ -50,8 +50,9 @@ Every admin entry point takes it as a read-only reference (`_cap:
 | `withdraw_pool_fees` | **Withdraw earned quote-denominated trading fees** from the pool vault into a `Coin<QuoteAsset>` for treasury custody. This is the operator's revenue-collection path. Capped at `withdrawable_pool_fees()` — the reserve minus `locked_maker_fees()`, the escrow backing open bid orders — so a sweep can never spend a maker's refundable fee (`EFeesLocked`). Emits a `PoolFeesWithdrawn` event. |
 
 Disabled (commented-out) admin features that may return in future versions:
-EWMA volatility controls (`enable_ewma_state`, `set_ewma_params`) and
-tick/min-size adjustment.
+EWMA volatility controls (`enable_ewma_state`, `set_ewma_params`). Pools have no
+tick, lot or minimum size of their own to adjust: price granularity is set per
+pricing class, under fee policy administration below.
 
 ### MultiCoinPool administration (`triex::multicoin_pool`)
 
@@ -70,9 +71,10 @@ pool stores only the id of the pricing class it belongs to.
 
 | Function | What the operator can do |
 |---|---|
-| `bootstrap_quote` | Stand up launch pricing for a quote currency: create its coin and multicoin classes on the genesis ladder and register both as the defaults new pools of that quote are born into. |
-| `create_class` | Create a pricing class: a **fee-tier ladder** (thresholds, taker rates, maker rates) plus a cancel-retention rate. Live immediately, which is safe because a new class has no pools: a trading pool can only reach it through the staged move above. `fee_schedule::validate` rejects ladders that are empty, exceed 16 tiers, do not start at zero turnover, have non-ascending thresholds, or price more turnover *higher* on either side. |
+| `bootstrap_quote` | Stand up launch pricing for a quote currency: create its coin and multicoin classes on the genesis ladder and genesis price precision (5 significant figures for coin pools, 4 for multicoin pools), and register both as the defaults new pools of that quote are born into. |
+| `create_class` | Create a pricing class: a **fee-tier ladder** (thresholds, taker rates, maker rates) plus a cancel-retention rate and a price precision. Live immediately, which is safe because a new class has no pools: a trading pool can only reach it through the staged move above. `fee_schedule::validate` rejects ladders that are empty, exceed 16 tiers, do not start at zero turnover, have non-ascending thresholds, or price more turnover *higher* on either side. |
 | `update_class` | Re-price an existing class for **every pool in it**: the ladder and the cancel retention together, staged for the next epoch. Direct admin control of pricing deliberately **replaces DeepBook's upstream proposal/voting system**, which is disabled in this fork (CRED carries no voting rights). |
+| `update_class_price_sig_figs` | Set the **price precision** of a class for **every pool in it**: the most significant figures a limit price may have, from 1 to 19, where 19 restricts nothing. Staged for the next epoch. It applies to new limit orders only: an order already resting keeps its price and fills, expires and cancels as before, and market orders and swaps are exempt. This is the only control over price granularity; a pool's creator chooses nothing. |
 | `set_default_class` / `set_multicoin_default_class` | Choose the class new pools of a quote are born into. Affects pools created afterwards only. |
 | `halt_trading` / `resume_trading` | **The kill switch.** One transaction stops every new order, swap and permissionless pool creation on every pool, because they all read this object. Exits stay open; see below. Idempotent, and announced with `TradingHaltChanged`. |
 | `enable_version` / `disable_version` | **The version gate.** Allow or retire a package version, **including the one running**, on the registry and on `FeePolicy` in one call, so the two sets cannot drift. Retiring a version stops that version's code, at once, in every `TradingAccount` entry point that creates an account, moves funds, mints a cap or makes a proof (revoking a cap stays open), in every `FeePolicy` write except `halt_trading`, and in every new order, swap and pool creation on every pool. What it can still do on a pool ends when that pool's cached set is refreshed after the disable (`update_pool_allowed_versions`, permissionless). Both switches are exempt from the gate, so a retired version can always be re-enabled. See below. |
@@ -91,12 +93,16 @@ pools, 20% cancel retention — see
 [`packages/triex/docs/fee-tiers-explained.md`](packages/triex/docs/fee-tiers-explained.md).
 
 **The notice.** Nothing re-prices a live pool without notice. A pool's pricing
-changes in exactly two ways, and both are announced on-chain at least one epoch
-boundary before they can take effect:
+and price precision change in exactly three ways, and all are announced on-chain
+at least one epoch boundary before they can take effect:
 
 - *Its class is re-priced* (`update_class`). The new ladder and retention take
   over exactly at the **next epoch boundary**, and are visible beforehand
   through `pool_fee_schedule_next()` and `fee_policy::cancel_retention_bps()`.
+- *Its class's price precision is changed* (`update_class_price_sig_figs`).
+  Not a price, but staged on the same clock: the new precision binds new limit
+  orders from the **next epoch boundary**, and is visible beforehand through
+  `fee_policy::price_sig_figs()`.
 - *It is moved to another class* (`stage_pool_fee_class`, then
   `apply_pool_fee_class`). The move is visible from the moment it is staged
   through `pool_fee_class_next()` (the destination's ladder through
@@ -106,8 +112,9 @@ boundary before they can take effect:
   including any re-price of that class, so `pool_fee_schedule_next()` keeps
   reporting the current class.
 
-Neither ever re-prices an order already resting: an order snapshots its maker
-rate and its retention at placement.
+None of them ever reaches an order already resting: an order snapshots its maker
+rate and its retention at placement, and its price is checked against the
+precision only then.
 
 #### How much of a fee can be diverted to a hub operator
 
@@ -239,7 +246,10 @@ to the 20% cap and the one-epoch notice described above. It cannot:
   adapter's witness, destructible but never re-pointable by the cap — and never the caller
 - Place or cancel orders on anyone's behalf
 - Mint CRED, or burn CRED it doesn't own (see below)
-- Change a live pool's tick size, lot size, or min size (that code is disabled).
+- Set a tick size, lot size or minimum size on a pool: none exists as a
+  parameter. Price granularity is the class-wide precision described under fee
+  policy administration, which binds new limit orders only and changes with an
+  epoch's notice; it cannot move, reprice or remove an order already resting.
   Coin pools do enforce a minimum order size, but it is *derived* — the
   fixed-point reciprocal of the order's own price, the smallest quantity that
   still settles for a non-zero quote — so it is a property of the arithmetic and
@@ -397,7 +407,8 @@ With the `TriexAdminCap` (and its `UpgradeCap`s), Trinary Exchange can:
 2. **Set prices of participation** — taker, maker and cancel-retention rates
    per pricing class, as a flat pair or a turnover-tiered ladder, with at least
    one epoch boundary of notice; taker and maker rates up to a 20% cap, cancel
-   retention up to 100%; and which quote currencies are allowed.
+   retention up to 100%; how many significant figures a limit price may carry,
+   per class and with the same notice; and which quote currencies are allowed.
 3. **Control the pool set** — create fee-free pools, unregister pools for
    redeployment.
 4. **Gate protocol versions** — enable/disable package versions: the

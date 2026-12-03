@@ -110,6 +110,7 @@ module triex::pool_quote_decimal_precision_tests {
             vector[TAKER_FEE_SCALED],
             vector[MAKER_FEE_SCALED],
             CANCEL_RETENTION_BPS,
+            constants::max_price_sig_figs(),
             &admin_cap,
             test.ctx(),
         );
