@@ -506,12 +506,6 @@ module triex::admission_window_test_utils {
         };
     }
 
-    /// The whole grid for one side: every buffer occupancy, via `run_row`.
-    public fun run_grid(f: Fixture, is_bid: bool) {
-        let occupancies = vector[0u64, 1, 2, hot_capacity() - 1, hot_capacity()];
-        occupancies.do!(|h| run_row(f, is_bid, h));
-    }
-
     // === Targeted properties the grid implies but does not name ===
 
     /// The window cannot be entered by spilling. `spill` leaves `HOT_SPILL_TARGET`
