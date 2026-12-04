@@ -73,6 +73,7 @@ module triex::fee_staging_tests {
             vector[taker],
             vector[maker],
             retention,
+            constants::max_price_sig_figs(),
             cap,
             test.ctx(),
         );
@@ -216,12 +217,12 @@ module triex::fee_staging_tests {
         restage_flat(&mut policy, 12_000_000, 9_000_000, 5_000, &cap, &mut test);
 
         assert_eq!(policy.cancel_retention_bps(CLASS, epoch), RETENTION);
-        let (_, taker, _, retention) = policy.resolve_with_retention(CLASS, 0, epoch);
+        let (_, taker, _, retention, _) = policy.resolve_for_placement(CLASS, 0, epoch);
         assert_eq!(taker, 11_000_000);
         assert_eq!(retention, RETENTION);
 
         assert_eq!(policy.cancel_retention_bps(CLASS, epoch + 1), 5_000);
-        let (_, taker, _, retention) = policy.resolve_with_retention(CLASS, 0, epoch + 1);
+        let (_, taker, _, retention, _) = policy.resolve_for_placement(CLASS, 0, epoch + 1);
         assert_eq!(taker, 12_000_000);
         assert_eq!(retention, 5_000);
 
@@ -267,7 +268,7 @@ module triex::fee_staging_tests {
         restage_flat(&mut policy, 11_000_000, 9_000_000, 7_000, &cap, &mut test);
         assert_eq!(policy.cancel_retention_bps(CLASS, epoch), 5_000);
         assert_eq!(policy.cancel_retention_bps(CLASS, epoch + 1), 7_000);
-        let (_, _, _, retention) = policy.resolve_with_retention(CLASS, 0, epoch);
+        let (_, _, _, retention, _) = policy.resolve_for_placement(CLASS, 0, epoch);
         assert_eq!(retention, 5_000);
 
         destroy(cap);
@@ -563,6 +564,7 @@ module triex::fee_staging_tests {
                 vector[15_000_000],
                 vector[10_000_000],
                 RETENTION,
+                constants::max_price_sig_figs(),
                 &cap,
                 test.ctx(),
             );
@@ -662,6 +664,7 @@ module triex::fee_staging_tests {
                 vector[CAP],
                 vector[CAP],
                 RETENTION,
+                constants::max_price_sig_figs(),
                 &cap,
                 test.ctx(),
             );

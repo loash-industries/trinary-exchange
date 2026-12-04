@@ -77,7 +77,7 @@ rate is **frozen onto that order at placement**. Later fee changes, and even
 your own promotion to a better level, never re-price an order that's already
 resting.
 
-*(Code: `pool.move`, `place_order_int`; `fee_policy.move`, `resolve_with_retention()`.)*
+*(Code: `pool.move`, `place_order_int`; `fee_policy.move`, `resolve_for_placement()`.)*
 
 ## Who sets the levels and rates, and how
 
@@ -123,6 +123,11 @@ single transaction: it creates the coin-pool class and the multi-coin class on
 the genesis ladder below, and registers both as the defaults new pools are born
 into. Run it once per approved quote, immediately after publish and before
 creating any pools.
+
+A class also carries one setting that is not a fee: how many significant figures
+a limit price may have. `bootstrap_quote` starts coin pools at five and
+multi-coin pools at four, and the admin changes it per class, for the next
+epoch, with `update_class_price_sig_figs`.
 
 It takes the quote's decimal scale (`1_000_000` for a 6-decimal asset like CRED
 or USDC, `1_000_000_000` for SUI) because level thresholds are sums of quote
@@ -224,5 +229,6 @@ and the `MIN_TAKER_FEE` / `MAX_TAKER_FEE` / `MAX_MAKER_FEE` /
 | Admin sets up a quote at launch | `bootstrap_quote` |
 | Admin switches on the hub operator share after an upgrade | `seed_operator_share_genesis` |
 | Admin re-prices a class (next epoch) | `update_class` |
+| Admin changes a class's price precision (next epoch) | `update_class_price_sig_figs` |
 | Admin announces a pool's move to another class | `stage_pool_fee_class` |
 | Admin carries the move out (next epoch or later) | `apply_pool_fee_class` |
