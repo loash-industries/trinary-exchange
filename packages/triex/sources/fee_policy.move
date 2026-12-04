@@ -44,10 +44,11 @@
 /// of the above can ever charge.
 ///
 /// A class also carries its pools' **price precision**: the most significant
-/// figures a limit price may have. It is not a fee, but it is a rule every
-/// order on the class is held to, read in the same borrow as the rates, and it
-/// changes the same way: `update_class_price_sig_figs` stages it for the next
-/// epoch, on the class's one clock. See `ClassSchedule`.
+/// figures a price may have to rest on the book. It is not a fee, but it is a
+/// rule every order that can rest on the class is held to (one that cannot, an
+/// IOC, FOK or market order, is exempt), read in the same borrow as the rates,
+/// and it changes the same way: `update_class_price_sig_figs` stages it for the
+/// next epoch, on the class's one clock. See `ClassSchedule`.
 ///
 /// Because every order on every pool already reads this object, it is also
 /// where the exchange-wide halt lives: `halt_trading` flips one flag and the
@@ -102,8 +103,8 @@ module triex::fee_policy {
     /// The package version running this call has been retired with
     /// `disable_version`. Call the current package instead.
     const EPackageVersionDisabled: u64 = 18;
-    /// A class's price precision must be between 1 and
-    /// `constants::max_price_sig_figs()`.
+    /// A class's price precision must be between
+    /// `constants::min_price_sig_figs()` and `constants::max_price_sig_figs()`.
     const EInvalidPriceSigFigs: u64 = 19;
 
     // === Constants ===
@@ -673,10 +674,11 @@ module triex::fee_policy {
     }
 
     /// Change the price precision of an existing class, staged for the next
-    /// epoch. From then on a limit order on any pool of the class may carry at
-    /// most `price_sig_figs` significant figures;
+    /// epoch. From then on a limit order that can rest, on any pool of the class,
+    /// may carry at most `price_sig_figs` significant figures in its price;
     /// `constants::max_price_sig_figs()` lifts the restriction. One transaction
-    /// covers every pool of the class.
+    /// covers every pool of the class. Orders that never rest (IOC, FOK, market)
+    /// are not held to it: see `order_info::validate_inputs`.
     ///
     /// Only new orders are checked. An order resting at a price the new
     /// precision would refuse stays on the book, and fills, expires and cancels
@@ -976,12 +978,15 @@ module triex::fee_policy {
         class.effective_epoch = epoch + 1;
     }
 
-    /// At least one figure, and no more than a price can have. The upper bound
-    /// is also what keeps `math::fits_sig_figs` in range: it looks up ten to
-    /// this power, and `10^20` does not fit a `u64`.
+    /// No coarser than `constants::min_price_sig_figs()`, and no more figures
+    /// than a price can have. The lower bound keeps a mistyped or hostile value
+    /// behaving like a price grid, as the rate caps do for a fee: see the
+    /// constant. The upper bound is also what keeps `math::fits_sig_figs` in
+    /// range: it looks up ten to this power, and `10^20` does not fit a `u64`.
     fun assert_valid_price_sig_figs(price_sig_figs: u8) {
         assert!(
-            price_sig_figs >= 1 && price_sig_figs <= constants::max_price_sig_figs(),
+            price_sig_figs >= constants::min_price_sig_figs() &&
+            price_sig_figs <= constants::max_price_sig_figs(),
             EInvalidPriceSigFigs,
         );
     }

@@ -30,7 +30,8 @@ module triex::order_info {
     /// order whose executed part brings its remainder under the bound still rests.
     const EOrderValueOverflow: u64 = 9;
     /// A limit order's price has more significant figures than the pool's fee
-    /// class allows.
+    /// class allows. Only an order that can rest is checked: an order that never
+    /// rests (IOC, FOK, market) may carry any price in range.
     const EOrderPriceTooPrecise: u64 = 10;
 
     // === Structs ===
@@ -478,16 +479,27 @@ module triex::order_info {
         order_info.price <= constants::max_price(),
             EOrderInvalidPrice,
         );
-        // A limit price carries at most `price_sig_figs` significant figures. The
-        // rule is on the order's own price, so it needs no reference price and no
-        // per-pool setting, and it means the same at any price level: the smallest
-        // step between two prices is a set fraction of the price.
+        // The price of an order that can rest carries at most `price_sig_figs`
+        // significant figures. The rule is on the order's own price, so it needs
+        // no reference price and no per-pool setting, and it means the same at any
+        // price level: the smallest step between two prices is a set fraction of
+        // the price.
         //
-        // Every limit order is held to it, whether or not it goes on to rest, so
-        // makers and takers follow one rule. Market orders returned above: the
-        // price they carry is only a sentinel, and they fill at each maker's
-        // price, which passed this check when that maker was placed.
-        assert!(math::fits_sig_figs(order_info.price, price_sig_figs), EOrderPriceTooPrecise);
+        // The rule exists to space out the prices orders rest at, so only an
+        // order that can rest is held to it. An immediate-or-cancel or
+        // fill-or-kill order never joins the book (`assert_execution`). Its price
+        // is only a bound on what it will pay or accept: it fills at each maker's
+        // price, which passed this check when that maker was placed. Holding the
+        // bound to the grid would protect nothing, and would abort every taker
+        // that derives it from a slippage tolerance. Market orders returned above
+        // for the same reason.
+        let never_rests =
+            order_info.order_type == constants::immediate_or_cancel() ||
+            order_info.order_type == constants::fill_or_kill();
+        assert!(
+            never_rests || math::fits_sig_figs(order_info.price, price_sig_figs),
+            EOrderPriceTooPrecise,
+        );
         // A resting order smaller than one quote unit's worth of base at its own
         // price can never produce a non-zero fill, since the matcher quantizes to
         // exactly this bound — it would sit on the book forever as unfillable dust.
