@@ -3,9 +3,11 @@
 ///
 /// The precision is not the book's. It belongs to the pool's fee class, and the
 /// pool hands it to `create_order` with each order; these tests hand it in
-/// directly. Every limit order is held to it, makers and takers alike. A market
-/// order is exempt: it carries a sentinel price and fills at each maker's price.
-/// An order already resting is never checked again, so it outlives a tighter
+/// directly. Every limit order that can rest is held to it, whether or not it
+/// goes on to rest. An order that never rests is exempt: an immediate-or-cancel
+/// or fill-or-kill order, whose price is only a bound, and a market order,
+/// which carries a sentinel price. All three fill at each maker's price. An
+/// order already resting is never checked again, so it outlives a tighter
 /// precision.
 ///
 /// Both pool kinds share the one check, so each case runs on the coin book and
@@ -240,28 +242,123 @@ module triex::book_price_precision_tests {
         abort 0
     }
 
-    // === Takers are held to it too ===
+    // === An order that can rest is held to it even when it does not ===
 
     #[test, expected_failure(abort_code = order_info::EOrderPriceTooPrecise)]
-    /// An immediate-or-cancel order priced through the book never rests, and is
-    /// still a limit order with a limit price.
-    fun an_imprecise_ioc_taker_is_rejected() {
+    /// A good-till-cancelled bid priced through the ask would fill in full and
+    /// never rest. It is refused all the same: whether it rests depends on the
+    /// book, and the check does not.
+    fun an_imprecise_crossing_limit_order_is_rejected() {
         let mut test = begin(OWNER);
         let mut book = new_book(false, test.ctx());
         rest(&mut book, PRICE, false, SIG_FIGS);
 
-        submit(&mut book, TAKER, constants::immediate_or_cancel(), PRICE + 1, true, SIG_FIGS);
+        submit(&mut book, TAKER, constants::no_restriction(), PRICE + 1, true, SIG_FIGS);
 
         abort 0
     }
 
     #[test, expected_failure(abort_code = order_info::EOrderPriceTooPrecise)]
-    fun an_imprecise_fok_taker_is_rejected() {
+    /// A post-only order does nothing but rest.
+    fun an_imprecise_post_only_order_is_rejected() {
         let mut test = begin(OWNER);
         let mut book = new_book(true, test.ctx());
-        rest(&mut book, PRICE, true, SIG_FIGS);
 
-        submit(&mut book, TAKER, constants::fill_or_kill(), PRICE - 1, false, SIG_FIGS);
+        submit(&mut book, MAKER, constants::post_only(), PRICE - 1, true, SIG_FIGS);
+
+        abort 0
+    }
+
+    // === Orders that never rest are exempt ===
+
+    /// An immediate-or-cancel or fill-or-kill order of `order_type`, priced one
+    /// raw unit through the best maker on each side: a seven-figure bound under
+    /// a four-figure precision. Both go through and fill in full at the maker's
+    /// price, and neither joins the book.
+    fun a_taker_that_never_rests_ignores_the_precision(coin: bool, order_type: u8) {
+        let mut test = begin(OWNER);
+        let mut book = new_book(coin, test.ctx());
+
+        rest(&mut book, PRICE + STEP, false, SIG_FIGS);
+        let buy = submit(&mut book, TAKER, order_type, PRICE + STEP + 1, true, SIG_FIGS);
+        assert!(!buy.order_inserted());
+        assert_eq!(buy.executed_quantity(), QTY);
+        assert_eq!(
+            buy.cumulative_quote_quantity(),
+            math::qty_to_quote(QTY, PRICE + STEP, book.price_scaling()),
+        );
+
+        rest(&mut book, PRICE - STEP, true, SIG_FIGS);
+        let sell = submit(&mut book, TAKER, order_type, PRICE - STEP - 1, false, SIG_FIGS);
+        assert!(!sell.order_inserted());
+        assert_eq!(sell.executed_quantity(), QTY);
+        assert_eq!(
+            sell.cumulative_quote_quantity(),
+            math::qty_to_quote(QTY, PRICE - STEP, book.price_scaling()),
+        );
+
+        book.drop_for_testing();
+        test.end();
+    }
+
+    #[test]
+    fun an_ioc_taker_ignores_the_precision_coin() {
+        a_taker_that_never_rests_ignores_the_precision(true, constants::immediate_or_cancel())
+    }
+
+    #[test]
+    fun an_ioc_taker_ignores_the_precision_multicoin() {
+        a_taker_that_never_rests_ignores_the_precision(false, constants::immediate_or_cancel())
+    }
+
+    #[test]
+    fun a_fok_taker_ignores_the_precision_coin() {
+        a_taker_that_never_rests_ignores_the_precision(true, constants::fill_or_kill())
+    }
+
+    #[test]
+    fun a_fok_taker_ignores_the_precision_multicoin() {
+        a_taker_that_never_rests_ignores_the_precision(false, constants::fill_or_kill())
+    }
+
+    #[test]
+    /// An immediate-or-cancel order that finds nothing to fill is cancelled, not
+    /// rested: its off-precision price never reaches the book.
+    fun an_unfilled_imprecise_ioc_order_leaves_nothing_on_the_book() {
+        let mut test = begin(OWNER);
+        let mut book = new_book(false, test.ctx());
+        rest(&mut book, PRICE + STEP, false, SIG_FIGS);
+
+        let bid = submit(
+            &mut book,
+            TAKER,
+            constants::immediate_or_cancel(),
+            PRICE + 1,
+            true,
+            SIG_FIGS,
+        );
+        assert_eq!(bid.executed_quantity(), 0);
+        assert_eq!(bid.status(), constants::canceled());
+        assert!(!bid.order_inserted());
+
+        book.drop_for_testing();
+        test.end();
+    }
+
+    #[test, expected_failure(abort_code = order_info::EOrderInvalidPrice)]
+    /// The exemption is from the precision only. The price range still applies.
+    fun a_taker_that_never_rests_is_still_held_to_the_price_range() {
+        let mut test = begin(OWNER);
+        let mut book = new_book(false, test.ctx());
+
+        submit(
+            &mut book,
+            TAKER,
+            constants::immediate_or_cancel(),
+            constants::max_u64(),
+            true,
+            SIG_FIGS,
+        );
 
         abort 0
     }

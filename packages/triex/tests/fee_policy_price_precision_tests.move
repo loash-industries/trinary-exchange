@@ -108,15 +108,16 @@ module triex::fee_policy_price_precision_tests {
     }
 
     #[test]
-    /// One figure is the coarsest precision there is, and nineteen, every digit
-    /// a price can have, is the finest.
+    /// Three figures is the coarsest precision a class may have, and nineteen,
+    /// every digit a price can have, is the finest.
     fun the_narrowest_and_widest_precisions_are_accepted() {
         let mut test = begin(OWNER);
         let (mut policy, cap) = new_policy(&mut test);
         let epoch = test.ctx().epoch();
 
-        create(&mut policy, 1, &cap, &mut test);
-        assert_eq!(policy.price_sig_figs(CLASS, epoch), 1);
+        assert_eq!(constants::min_price_sig_figs(), 3);
+        create(&mut policy, constants::min_price_sig_figs(), &cap, &mut test);
+        assert_eq!(policy.price_sig_figs(CLASS, epoch), 3);
 
         policy.update_class_price_sig_figs(
             CLASS,
@@ -137,6 +138,16 @@ module triex::fee_policy_price_precision_tests {
         let mut test = begin(OWNER);
         let (mut policy, cap) = new_policy(&mut test);
         create(&mut policy, 0, &cap, &mut test);
+        abort 0
+    }
+
+    #[test, expected_failure(abort_code = fee_policy::EInvalidPriceSigFigs)]
+    /// One figure under the floor: two figures would hold prices to steps of
+    /// 1% to 10%.
+    fun a_class_cannot_be_created_below_the_floor() {
+        let mut test = begin(OWNER);
+        let (mut policy, cap) = new_policy(&mut test);
+        create(&mut policy, constants::min_price_sig_figs() - 1, &cap, &mut test);
         abort 0
     }
 
@@ -208,6 +219,20 @@ module triex::fee_policy_price_precision_tests {
         let (mut policy, cap) = new_policy(&mut test);
         create(&mut policy, 5, &cap, &mut test);
         policy.update_class_price_sig_figs(CLASS, 0, &cap, test.ctx());
+        abort 0
+    }
+
+    #[test, expected_failure(abort_code = fee_policy::EInvalidPriceSigFigs)]
+    fun a_class_cannot_be_changed_to_below_the_floor() {
+        let mut test = begin(OWNER);
+        let (mut policy, cap) = new_policy(&mut test);
+        create(&mut policy, 5, &cap, &mut test);
+        policy.update_class_price_sig_figs(
+            CLASS,
+            constants::min_price_sig_figs() - 1,
+            &cap,
+            test.ctx(),
+        );
         abort 0
     }
 

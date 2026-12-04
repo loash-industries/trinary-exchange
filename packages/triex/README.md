@@ -64,8 +64,8 @@ The public entry points live in `triex::pool` and
   `cancel_order`, `cancel_orders`, `cancel_all_orders`. Limit orders support
   the restrictions `NO_RESTRICTION`, `IMMEDIATE_OR_CANCEL`, `FILL_OR_KILL`,
   and `POST_ONLY`, plus self-matching options (allow, cancel-taker,
-  cancel-maker) and expiry timestamps. A limit price may carry only as many
-  significant figures as the pool's fee class allows — see
+  cancel-maker) and expiry timestamps. The price of an order that can rest may
+  carry only as many significant figures as the pool's fee class allows — see
   [Price precision](#price-precision).
 - **Swaps** — `swap_exact_base_for_quote`, `swap_exact_quote_for_base`, and
   `..._with_trading_account` variants for one-shot taker trades without
@@ -89,16 +89,20 @@ the precision is always valid, since nothing is finer than one raw unit.
 - **Who sets it.** The admin, per pricing class, on the shared `FeePolicy` the
   order already reads for its rates. Pools store nothing and creators choose
   nothing. `fee_policy::bootstrap_quote` starts coin pools at 5 figures and
-  multicoin pools at 4. `19` is every digit a price can have, and restricts
-  nothing.
+  multicoin pools at 4. A class can be set anywhere from `3` to `19`: three
+  figures is steps of 0.1% to 1% of the price, and `19` is every digit a price
+  can have, so it restricts nothing.
 - **Changing it.** `fee_policy::update_class_price_sig_figs` stages a change for
   the next epoch, for every pool of the class. A single pool gets a precision of
   its own by being moved to a class that has one.
-- **What is checked.** Every limit order when it is placed, resting or not, so
-  an immediate-or-cancel or fill-or-kill order too; an over-precise price aborts
-  with `order_info::EOrderPriceTooPrecise`. Market orders and swaps are exempt:
-  they carry no price of their own and fill at each maker's price. An order
-  already resting is never checked again, so it outlives a tighter precision.
+- **What is checked.** Every limit order that can rest, when it is placed: the
+  `NO_RESTRICTION` and `POST_ONLY` types, whether or not the order goes on to
+  rest. An over-precise price aborts with `order_info::EOrderPriceTooPrecise`.
+  An order that never rests is exempt: an immediate-or-cancel or fill-or-kill
+  order, a market order, a swap. Its price is only a bound on what it will pay
+  or accept, so a taker can derive it from a slippage tolerance without
+  rounding, and it fills at each maker's price. An order already resting is
+  never checked again, so it outlives a tighter precision.
 - **Reading it.** `price_sig_figs` on either pool, or
   `fee_policy::price_sig_figs(class_id, epoch)`; ask for the next epoch to see a
   staged change. Changes are announced with `ClassPriceSigFigsUpdated`.

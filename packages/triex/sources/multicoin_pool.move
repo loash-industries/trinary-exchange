@@ -1431,8 +1431,9 @@ module triex::multicoin_pool {
         (base_quantity, quote_quantity, cred_quantity)
     }
 
-    /// The most significant figures a limit price on this pool may have right
-    /// now. Set by the admin on the pool's fee class, not on the pool.
+    /// The most significant figures a price may have to rest on this pool right
+    /// now: what a `NO_RESTRICTION` or `POST_ONLY` limit order is held to. Set by
+    /// the admin on the pool's fee class, not on the pool.
     public fun price_sig_figs<QuoteAsset>(
         self: &MultiCoinPool<QuoteAsset>,
         policy: &FeePolicy,

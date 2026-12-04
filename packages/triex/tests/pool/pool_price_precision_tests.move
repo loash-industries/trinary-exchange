@@ -6,9 +6,9 @@
 /// joins them: a pool holds its limit orders to the precision of its fee class,
 /// through both limit entry points; a change binds from the epoch it was staged
 /// for and not before; an order already resting is left alone, whether it fills,
-/// is cancelled or is modified; market orders and swaps trade whatever the
-/// precision; and a pool moved to another class takes that class's precision
-/// when the move lands.
+/// is cancelled or is modified; market orders, swaps and immediate-or-cancel
+/// limit orders trade whatever the precision; and a pool moved to another class
+/// takes that class's precision when the move lands.
 #[test_only]
 module triex::pool_price_precision_tests {
     use std::unit_test::{assert_eq, destroy};
@@ -22,6 +22,7 @@ module triex::pool_price_precision_tests {
     use triex::{
         constants,
         fee_policy::FeePolicy,
+        math,
         order_info::{Self, OrderInfo},
         pool::Pool,
         pool_test_utils::{Self, standard_class},
@@ -112,6 +113,23 @@ module triex::pool_price_precision_tests {
             m.pool_id,
             account,
             constants::no_restriction(),
+            constants::self_matching_allowed(),
+            price,
+            QTY,
+            is_bid,
+            constants::max_u64(),
+            test,
+        )
+    }
+
+    /// An immediate-or-cancel limit order for `QTY` as BOB, bounded at `price`:
+    /// how a client places a market order with a slippage limit.
+    fun ioc(test: &mut Scenario, m: &Market, price: u64, is_bid: bool): OrderInfo {
+        pool_test_utils::place_limit_order<SUI, USDC>(
+            BOB,
+            m.pool_id,
+            m.bob,
+            constants::immediate_or_cancel(),
             constants::self_matching_allowed(),
             price,
             QTY,
@@ -365,15 +383,15 @@ module triex::pool_price_precision_tests {
         end(test);
     }
 
-    // === Market orders and swaps ===
+    // === Orders that never rest: market orders, swaps, immediate-or-cancel ===
 
     #[test]
     /// `place_market_order` prices a bid at `MAX_PRICE`, which has nineteen
-    /// figures. At one figure, the coarsest precision a class can have, it still
-    /// trades, and so does a market ask.
+    /// figures. At three figures, the coarsest precision a class can have, it
+    /// still trades, and so does a market ask.
     fun market_orders_trade_under_the_coarsest_precision() {
         let mut test = begin(OWNER);
-        let m = market_at(&mut test, 1);
+        let m = market_at(&mut test, constants::min_price_sig_figs());
 
         limit(&mut test, ALICE, &m, m.alice, 3_000_000, false);
         let buy = market_order(&mut test, &m, true);
@@ -392,7 +410,7 @@ module triex::pool_price_precision_tests {
     /// Swaps are market orders underneath, in both directions.
     fun swaps_trade_under_the_coarsest_precision() {
         let mut test = begin(OWNER);
-        let m = market_at(&mut test, 1);
+        let m = market_at(&mut test, constants::min_price_sig_figs());
         limit(&mut test, ALICE, &m, m.alice, 1_000_000, true);
         limit(&mut test, ALICE, &m, m.alice, 3_000_000, false);
 
@@ -433,6 +451,33 @@ module triex::pool_price_precision_tests {
         return_shared(pool);
         return_shared(policy);
         return_shared(clock);
+        end(test);
+    }
+
+    #[test]
+    /// A client that wants a market order with a slippage limit places an
+    /// immediate-or-cancel limit order priced half a percent through the best
+    /// maker. That bound has seven figures on a four-figure pool. The order can
+    /// never rest, so it is not held to the precision: it fills in full, at the
+    /// maker's price.
+    fun slippage_bounded_ioc_orders_trade_whatever_the_precision() {
+        let mut test = begin(OWNER);
+        let m = market_at(&mut test, SIG_FIGS);
+
+        limit(&mut test, ALICE, &m, m.alice, PRICE + STEP, false);
+        let bound = (PRICE + STEP) * 10_050 / 10_000;
+        assert!(!math::fits_sig_figs(bound, SIG_FIGS));
+        let buy = ioc(&mut test, &m, bound, true);
+        assert_eq!(buy.status(), constants::filled());
+        assert_eq!(buy.cumulative_quote_quantity(), quote_at(PRICE + STEP));
+
+        limit(&mut test, ALICE, &m, m.alice, PRICE - STEP, true);
+        let bound = (PRICE - STEP) * 9_950 / 10_000;
+        assert!(!math::fits_sig_figs(bound, SIG_FIGS));
+        let sell = ioc(&mut test, &m, bound, false);
+        assert_eq!(sell.status(), constants::filled());
+        assert_eq!(sell.cumulative_quote_quantity(), quote_at(PRICE - STEP));
+
         end(test);
     }
 

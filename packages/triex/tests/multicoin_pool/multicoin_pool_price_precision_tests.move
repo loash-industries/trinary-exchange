@@ -5,9 +5,10 @@
 /// what joins them on a multicoin pool: it holds its limit orders to the
 /// precision of its fee class, through both limit entry points; a change binds
 /// from the epoch it was staged for and not before; an order already resting is
-/// left alone, whether it fills, is cancelled or is modified; market orders and
-/// swaps trade whatever the precision; and a pool moved to another class takes
-/// that class's precision when the move lands.
+/// left alone, whether it fills, is cancelled or is modified; market orders,
+/// swaps and immediate-or-cancel limit orders trade whatever the precision; and
+/// a pool moved to another class takes that class's precision when the move
+/// lands.
 ///
 /// A multicoin price is raw quote units per one unit of the asset. Against
 /// 6-decimal USDC, 2,000,000 is 2 USDC, and at four significant figures prices
@@ -26,6 +27,7 @@ module triex::integration_multicoin_pool_price_precision_tests {
         constants,
         fee_policy::{Self, FeePolicy},
         integration_multicoin_test_utils as mc_utils,
+        math,
         multicoin_pool::MultiCoinPool,
         order_info::{Self, OrderInfo},
         pool_test_utils::{Self, multicoin_class},
@@ -52,6 +54,9 @@ module triex::integration_multicoin_pool_price_precision_tests {
     const LIMIT: u8 = 0;
     const LIMIT_WITH_QUOTE_FEES: u8 = 1;
     const MARKET: u8 = 2;
+    /// An immediate-or-cancel limit order: how a client places a market order
+    /// with a slippage limit.
+    const LIMIT_IOC: u8 = 3;
 
     public struct Market {
         pool_id: ID,
@@ -150,7 +155,8 @@ module triex::integration_multicoin_pool_price_precision_tests {
     }
 
     /// Place an order for `QTY` as `trader` through `entry`. A market order
-    /// ignores `price`; a limit order is good till cancelled.
+    /// ignores `price`; a limit order is good till cancelled, except through
+    /// `LIMIT_IOC`.
     fun order(
         test: &mut Scenario,
         trader: address,
@@ -168,12 +174,13 @@ module triex::integration_multicoin_pool_price_precision_tests {
         let trade_cap = test.take_from_sender<TradeCap>();
         let proof = account.generate_proof_as_trader(&policy, &trade_cap, test.ctx());
 
-        let info = if (entry == LIMIT) {
+        let info = if (entry == LIMIT || entry == LIMIT_IOC) {
             pool.place_limit_order(
                 &policy,
                 &mut account,
                 &proof,
-                constants::no_restriction(),
+                if (entry == LIMIT) constants::no_restriction()
+                else constants::immediate_or_cancel(),
                 constants::self_matching_allowed(),
                 price,
                 QTY,
@@ -416,15 +423,15 @@ module triex::integration_multicoin_pool_price_precision_tests {
         finish(m, test);
     }
 
-    // === Market orders and swaps ===
+    // === Orders that never rest: market orders, swaps, immediate-or-cancel ===
 
     #[test]
     /// `place_market_order` prices a bid at `MAX_PRICE`, which has nineteen
-    /// figures. At one figure, the coarsest precision a class can have, it still
-    /// trades, and so does a market ask.
+    /// figures. At three figures, the coarsest precision a class can have, it
+    /// still trades, and so does a market ask.
     fun market_orders_trade_under_the_coarsest_precision() {
         let mut test = begin(OWNER);
-        let m = market_at(&mut test, 1);
+        let m = market_at(&mut test, constants::min_price_sig_figs());
 
         place(&mut test, BOB, &m, m.bob, option::some(3_000_000), false);
         let buy = place(&mut test, ALICE, &m, m.alice, option::none(), true);
@@ -443,7 +450,7 @@ module triex::integration_multicoin_pool_price_precision_tests {
     /// Swaps are market orders underneath, in both directions.
     fun swaps_trade_under_the_coarsest_precision() {
         let mut test = begin(OWNER);
-        let m = market_at(&mut test, 1);
+        let m = market_at(&mut test, constants::min_price_sig_figs());
         place(&mut test, ALICE, &m, m.alice, option::some(1_000_000), true);
         place(&mut test, BOB, &m, m.bob, option::some(3_000_000), false);
 
@@ -493,6 +500,33 @@ module triex::integration_multicoin_pool_price_precision_tests {
         return_shared(pool);
         return_shared(policy);
         return_shared(clock);
+        finish(m, test);
+    }
+
+    #[test]
+    /// A client that wants a market order with a slippage limit places an
+    /// immediate-or-cancel limit order priced half a percent through the best
+    /// maker. That bound has seven figures on a four-figure pool. The order can
+    /// never rest, so it is not held to the precision: it fills in full, at the
+    /// maker's price.
+    fun slippage_bounded_ioc_orders_trade_whatever_the_precision() {
+        let mut test = begin(OWNER);
+        let m = market_at(&mut test, SIG_FIGS);
+
+        place(&mut test, BOB, &m, m.bob, option::some(PRICE + STEP), false);
+        let bound = (PRICE + STEP) * 10_050 / 10_000;
+        assert!(!math::fits_sig_figs(bound, SIG_FIGS));
+        let buy = order(&mut test, ALICE, &m, m.alice, LIMIT_IOC, bound, true);
+        assert_eq!(buy.status(), constants::filled());
+        assert_eq!(buy.cumulative_quote_quantity(), (PRICE + STEP) * QTY);
+
+        place(&mut test, ALICE, &m, m.alice, option::some(PRICE - STEP), true);
+        let bound = (PRICE - STEP) * 9_950 / 10_000;
+        assert!(!math::fits_sig_figs(bound, SIG_FIGS));
+        let sell = order(&mut test, BOB, &m, m.bob, LIMIT_IOC, bound, false);
+        assert_eq!(sell.status(), constants::filled());
+        assert_eq!(sell.cumulative_quote_quantity(), (PRICE - STEP) * QTY);
+
         finish(m, test);
     }
 

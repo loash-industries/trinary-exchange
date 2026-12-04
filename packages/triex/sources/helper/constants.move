@@ -10,6 +10,12 @@ module triex::constants {
     // number. As a price precision it is the widest there is, and restricts
     // nothing.
     const MAX_PRICE_SIG_FIGS: u8 = 19;
+    // The fewest significant figures a class may hold its prices to. At three,
+    // a price moves in steps of 0.1% to 1% of itself: coarse, but still a price
+    // grid. One or two figures would be steps of 1% to 100%. No market needs
+    // that, and a mistyped value would hold every pool of the class to it for at
+    // least an epoch, because the correction is staged like any other change.
+    const MIN_PRICE_SIG_FIGS: u8 = 3;
     const DEFAULT_STAKE_REQUIRED: u64 = 100_000_000_000; // 100 CRED // #feat:stake
     const HALF: u64 = 500_000_000;
     const CRED_UNIT: u64 = 1_000_000;
@@ -191,6 +197,10 @@ module triex::constants {
 
     public fun max_price_sig_figs(): u8 {
         MAX_PRICE_SIG_FIGS
+    }
+
+    public fun min_price_sig_figs(): u8 {
+        MIN_PRICE_SIG_FIGS
     }
 
     // #feat:stake
