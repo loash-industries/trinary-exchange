@@ -93,8 +93,8 @@ module triex::integration_multicoin_test_utils {
         test.next_tx(sender);
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut trading_account = trading_account::new(&gate, test.ctx());
-        trading_account.deposit(&gate, mint_for_testing<USDC>(usdc_amount, test.ctx()), test.ctx());
-        trading_account.deposit(&gate, mint_for_testing<CRED>(cred_amount, test.ctx()), test.ctx());
+        trading_account.deposit(mint_for_testing<USDC>(usdc_amount, test.ctx()), test.ctx());
+        trading_account.deposit(mint_for_testing<CRED>(cred_amount, test.ctx()), test.ctx());
         let trade_cap = trading_account.mint_trade_cap(&gate, test.ctx());
         unit_test::destroy(gate);
         transfer::public_transfer(trade_cap, sender);

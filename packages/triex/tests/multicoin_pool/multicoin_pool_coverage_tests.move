@@ -70,7 +70,7 @@ module triex::multicoin_pool_coverage_tests {
         );
         let mut account = test.take_shared_by_id<TradingAccount>(account_id);
         let gate = fee_policy::gate_for_testing(test.ctx());
-        account.deposit_multicoin(&gate, gold, test.ctx());
+        account.deposit_multicoin(gold, test.ctx());
         destroy(gate);
         return_shared(account);
         return_shared(collection);

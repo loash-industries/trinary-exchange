@@ -89,7 +89,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -362,7 +362,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -497,7 +497,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -618,7 +618,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -782,7 +782,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -932,7 +932,7 @@ module triex::integration_multicoin_pool_price_scaling_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+            alice_bm.deposit_multicoin(gold, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);

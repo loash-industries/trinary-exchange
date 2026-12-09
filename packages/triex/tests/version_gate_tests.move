@@ -5,8 +5,8 @@
 /// `disable_version` are the only writers of either. Retiring a version stops,
 /// in one transaction:
 ///
-/// - every `TradingAccount` entry point that creates an account, moves funds,
-///   mints a cap, or makes a proof;
+/// - every `TradingAccount` entry point that creates an account, mints a cap,
+///   or makes a proof (deposits and withdrawals stay open on purpose);
 /// - every write to `FeePolicy` except `halt_trading`;
 /// - new exposure on every pool, refreshed or not: orders and permissionless
 ///   pool creation pass `assert_trading_live`, and swaps are refused at their
@@ -16,7 +16,8 @@
 /// refreshed: everything there that takes on no new exposure — cancels with a
 /// proof from a version still allowed, permissionless settlement,
 /// expired-order cleanup — until `update_pool_allowed_versions` runs for it.
-/// Views, revocation, the halt and `OperatorPayouts` stay open throughout.
+/// Views, revocation, account deposits and withdrawals, the halt and
+/// `OperatorPayouts` stay open throughout.
 ///
 /// A test runs one package version, so "retired" here always means the running
 /// one: these tests see the exchange through the code an upgrade has left behind.
@@ -139,7 +140,7 @@ module triex::version_gate_tests {
         test.next_tx(ALICE);
         let policy = test.take_shared<FeePolicy>();
         let mut ta = test.take_shared_by_id<TradingAccount>(account);
-        ta.deposit(&policy, mint_for_testing<SUI>(1, test.ctx()), test.ctx());
+        ta.deposit(mint_for_testing<SUI>(1, test.ctx()), test.ctx());
         assert_eq!(ta.balance<SUI>(), FUNDS + 1);
         return_shared(ta);
         return_shared(policy);
@@ -181,7 +182,7 @@ module triex::version_gate_tests {
         test.next_tx(ALICE);
         let policy = test.take_shared<FeePolicy>();
         let mut ta = test.take_shared_by_id<TradingAccount>(account);
-        ta.deposit(&policy, mint_for_testing<SUI>(1, test.ctx()), test.ctx());
+        let _proof = ta.generate_proof_as_owner(&policy, test.ctx());
 
         abort 0
     }
@@ -287,10 +288,9 @@ module triex::version_gate_tests {
         set_version(&mut test, constants::current_version(), true);
 
         test.next_tx(ALICE);
-        let policy = test.take_shared<FeePolicy>();
         let mut ta = test.take_shared_by_id<TradingAccount>(account);
         let cap = test.take_from_sender<WithdrawCap>();
-        let _coin = ta.withdraw_with_cap<SUI>(&policy, &cap, 1, test.ctx());
+        let _coin = ta.withdraw_with_cap<SUI>(&cap, 1, test.ctx());
 
         abort 0
     }
@@ -314,107 +314,82 @@ module triex::version_gate_tests {
         abort 0
     }
 
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_deposit() {
+    #[test]
+    /// Deposits and withdrawals read no shared object, so retiring the running
+    /// version leaves them open: a full freeze stops trading, never the way
+    /// out of an account. Same for crowding `FeePolicy` (TRIEX-149).
+    fun owner_deposits_and_withdrawals_still_work_while_retired() {
         let mut test = begin(OWNER);
         let (policy, mut ta) = retired_account(&mut test);
-        ta.deposit(&policy, mint_for_testing<SUI>(1, test.ctx()), test.ctx());
+        ta.deposit(mint_for_testing<SUI>(5, test.ctx()), test.ctx());
+        let some = ta.withdraw<SUI>(2, test.ctx());
+        assert_eq!(some.value(), 2);
+        let rest = ta.withdraw_all<SUI>(test.ctx());
+        assert_eq!(rest.value(), FUNDS + 3);
+        assert_eq!(ta.balance<SUI>(), 0);
 
-        abort 0
+        destroy(some);
+        destroy(rest);
+        return_shared(ta);
+        return_shared(policy);
+        end(test);
     }
 
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_deposit_with_cap() {
+    #[test]
+    /// ...and so do the cap-holder paths, which is what keeps an account owned
+    /// through `new_with_uid_owner_and_caps` by a package that can no longer be
+    /// upgraded from being frozen for good.
+    fun cap_deposits_and_withdrawals_still_work_while_retired() {
         let mut test = begin(OWNER);
         let (policy, mut ta) = retired_account(&mut test);
-        let cap = test.take_from_sender<DepositCap>();
-        ta.deposit_with_cap(&policy, &cap, mint_for_testing<SUI>(1, test.ctx()), test.ctx());
+        let deposit_cap = test.take_from_sender<DepositCap>();
+        let withdraw_cap = test.take_from_sender<WithdrawCap>();
+        ta.deposit_with_cap(&deposit_cap, mint_for_testing<SUI>(5, test.ctx()), test.ctx());
+        let coin = ta.withdraw_with_cap<SUI>(&withdraw_cap, FUNDS + 5, test.ctx());
+        assert_eq!(coin.value(), FUNDS + 5);
+        assert_eq!(ta.balance<SUI>(), 0);
 
-        abort 0
+        destroy(coin);
+        test.return_to_sender(deposit_cap);
+        test.return_to_sender(withdraw_cap);
+        return_shared(ta);
+        return_shared(policy);
+        end(test);
     }
 
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw() {
+    #[test]
+    /// The multicoin twins of both, owner and cap.
+    fun multicoin_deposits_and_withdrawals_still_work_while_retired() {
         let mut test = begin(OWNER);
         let (policy, mut ta) = retired_account(&mut test);
-        let _coin = ta.withdraw<SUI>(&policy, 1, test.ctx());
+        let deposit_cap = test.take_from_sender<DepositCap>();
+        let withdraw_cap = test.take_from_sender<WithdrawCap>();
+        let (mut collection, collection_cap) = multicoin::new_collection(test.ctx());
+        let collection_id = object::id(&collection);
+        let gold = multicoin::mint_and_keep(&collection_cap, &mut collection, 1, 10, test.ctx());
+        let more = multicoin::mint_and_keep(&collection_cap, &mut collection, 1, 6, test.ctx());
 
-        abort 0
-    }
+        ta.deposit_multicoin(gold, test.ctx());
+        ta.deposit_multicoin_with_cap(&deposit_cap, more, test.ctx());
+        assert_eq!(ta.multicoin_balance(collection_id, 1), 16);
+        let a = ta.withdraw_multicoin(collection_id, 1, 3, test.ctx());
+        let b = ta.withdraw_multicoin_with_cap(&withdraw_cap, collection_id, 1, 4, test.ctx());
+        let c = ta.withdraw_all_multicoin(collection_id, 1, test.ctx());
+        assert_eq!(a.value(), 3);
+        assert_eq!(b.value(), 4);
+        assert_eq!(c.value(), 9);
+        assert_eq!(ta.multicoin_balance(collection_id, 1), 0);
 
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw_all() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let _coin = ta.withdraw_all<SUI>(&policy, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw_with_cap() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let cap = test.take_from_sender<WithdrawCap>();
-        let _coin = ta.withdraw_with_cap<SUI>(&policy, &cap, 1, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_deposit_multicoin() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let balance = multicoin::zero(some_collection(), 1, test.ctx());
-        ta.deposit_multicoin(&policy, balance, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_deposit_multicoin_with_cap() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let cap = test.take_from_sender<DepositCap>();
-        let balance = multicoin::zero(some_collection(), 1, test.ctx());
-        ta.deposit_multicoin_with_cap(&policy, &cap, balance, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw_multicoin() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let _balance = ta.withdraw_multicoin(&policy, some_collection(), 1, 1, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw_all_multicoin() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let _balance = ta.withdraw_all_multicoin(&policy, some_collection(), 1, test.ctx());
-
-        abort 0
-    }
-
-    #[test, expected_failure(abort_code = fee_policy::EPackageVersionDisabled)]
-    fun retiring_stops_withdraw_multicoin_with_cap() {
-        let mut test = begin(OWNER);
-        let (policy, mut ta) = retired_account(&mut test);
-        let cap = test.take_from_sender<WithdrawCap>();
-        let _balance = ta.withdraw_multicoin_with_cap(
-            &policy,
-            &cap,
-            some_collection(),
-            1,
-            1,
-            test.ctx(),
-        );
-
-        abort 0
+        destroy(a);
+        destroy(b);
+        destroy(c);
+        destroy(collection);
+        destroy(collection_cap);
+        test.return_to_sender(deposit_cap);
+        test.return_to_sender(withdraw_cap);
+        return_shared(ta);
+        return_shared(policy);
+        end(test);
     }
 
     #[test, expected_failure(abort_code = registry::EPackageVersionNotEnabled)]
@@ -469,8 +444,8 @@ module triex::version_gate_tests {
         test.next_tx(ALICE);
         let policy = test.take_shared<FeePolicy>();
         let mut ta = test.take_shared_by_id<TradingAccount>(account);
-        ta.deposit(&policy, mint_for_testing<SUI>(5, test.ctx()), test.ctx());
-        let coin = ta.withdraw<SUI>(&policy, 5, test.ctx());
+        ta.deposit(mint_for_testing<SUI>(5, test.ctx()), test.ctx());
+        let coin = ta.withdraw<SUI>(5, test.ctx());
         assert_eq!(coin.value(), 5);
         destroy(coin);
         let cap = ta.mint_trade_cap(&policy, test.ctx());
@@ -1152,7 +1127,7 @@ module triex::version_gate_tests {
             let policy = test.take_shared<FeePolicy>();
             let mut ta = test.take_shared_by_id<TradingAccount>(bob);
             let gold = test.take_from_sender<multicoin::Balance>();
-            ta.deposit_multicoin(&policy, gold, test.ctx());
+            ta.deposit_multicoin(gold, test.ctx());
             return_shared(ta);
             return_shared(policy);
         };

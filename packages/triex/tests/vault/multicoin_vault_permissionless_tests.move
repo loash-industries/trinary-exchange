@@ -26,10 +26,9 @@ module triex::multicoin_vault_permissionless_tests {
         let mut vault = multicoin_vault::empty<USDC>(collection_id(), ASSET_ID, test.ctx());
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice = trading_account::new(&gate, test.ctx());
-        alice.deposit(&gate, mint_for_testing<USDC>(quote + 1, test.ctx()), test.ctx());
-        alice.deposit(&gate, mint_for_testing<CRED>(cred + 1, test.ctx()), test.ctx());
+        alice.deposit(mint_for_testing<USDC>(quote + 1, test.ctx()), test.ctx());
+        alice.deposit(mint_for_testing<CRED>(cred + 1, test.ctx()), test.ctx());
         alice.deposit_multicoin(
-            &gate,
             multicoin::create_balance_for_testing(collection_id(), ASSET_ID, base + 1, test.ctx()),
             test.ctx(),
         );

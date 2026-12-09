@@ -157,12 +157,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -186,7 +184,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -322,12 +320,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -351,7 +347,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -412,7 +408,6 @@ module triex::integration_multicoin_pool_order_management_tests {
         // Cancel all orders
         // Quote fee reserve retains maker fees on cancel; ensure enough quote exists for any fee adjustments
         alice_bm.deposit(
-            &policy,
             mint_for_testing<USDC>(10_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -466,12 +461,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut charlie_bm = trading_account::new(&gate, test.ctx());
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -495,7 +488,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(CHARLIE);
         let mut charlie_bm = test.take_shared_by_id<TradingAccount>(charlie_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        charlie_bm.deposit_multicoin(&gate, gold, test.ctx());
+        charlie_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(charlie_bm);
 
@@ -619,12 +612,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -648,19 +639,17 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         return_shared(alice_bm);
 
         // Setup Bob with MultiCoin for ask
         test.next_tx(BOB);
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -684,7 +673,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -824,12 +813,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -853,7 +840,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -1073,12 +1060,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1102,7 +1087,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         return_shared(bob_bm);
 
         // ALICE places bid
@@ -1209,12 +1194,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1238,7 +1221,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -1339,12 +1322,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1368,7 +1349,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -1476,12 +1457,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut charlie_bm = trading_account::new(&gate, test.ctx());
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1505,7 +1484,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(CHARLIE);
         let mut charlie_bm = test.take_shared_by_id<TradingAccount>(charlie_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        charlie_bm.deposit_multicoin(&gate, gold, test.ctx());
+        charlie_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(charlie_bm);
 
@@ -1639,12 +1618,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1668,19 +1645,17 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         return_shared(alice_bm);
 
         // Setup Bob with MultiCoin for ask
         test.next_tx(BOB);
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1704,7 +1679,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -1840,12 +1815,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -1869,7 +1842,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -1999,12 +1972,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut charlie_bm = trading_account::new(&gate, test.ctx());
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         charlie_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -2028,7 +1999,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(CHARLIE);
         let mut charlie_bm = test.take_shared_by_id<TradingAccount>(charlie_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        charlie_bm.deposit_multicoin(&gate, gold, test.ctx());
+        charlie_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(charlie_bm);
 
@@ -2264,12 +2235,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -2293,7 +2262,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -2355,12 +2324,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -2384,7 +2351,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -2534,7 +2501,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let gold_balance = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, gold_balance, test.ctx());
+            alice_bm.deposit_multicoin(gold_balance, test.ctx());
             return_shared(alice_bm);
         };
         unit_test::destroy(gate);
@@ -2795,12 +2762,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -2824,7 +2789,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -2951,12 +2916,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut bob_bm = trading_account::new(&gate, test.ctx());
         bob_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         bob_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -2980,7 +2943,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(BOB);
         let mut bob_bm = test.take_shared_by_id<TradingAccount>(bob_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        bob_bm.deposit_multicoin(&gate, gold, test.ctx());
+        bob_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob_bm);
 
@@ -3198,12 +3161,10 @@ module triex::integration_multicoin_pool_order_management_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut alice_bm = trading_account::new(&gate, test.ctx());
         alice_bm.deposit(
-            &gate,
             mint_for_testing<USDC>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
         alice_bm.deposit(
-            &gate,
             mint_for_testing<CRED>(1_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
@@ -3227,7 +3188,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         test.next_tx(ALICE);
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -3502,7 +3463,7 @@ module triex::integration_multicoin_pool_order_management_tests {
         let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
         let gold = test.take_from_sender<multicoin::Balance>();
         let gate = fee_policy::gate_for_testing(test.ctx());
-        alice_bm.deposit_multicoin(&gate, gold, test.ctx());
+        alice_bm.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(alice_bm);
 
@@ -3588,7 +3549,6 @@ module triex::integration_multicoin_pool_order_management_tests {
 
         // Top up quote to cover quote-denominated maker fees before cancel
         alice_bm.deposit(
-            &policy,
             mint_for_testing<USDC>(10_000_000 * constants::float_scaling(), test.ctx()),
             test.ctx(),
         );
