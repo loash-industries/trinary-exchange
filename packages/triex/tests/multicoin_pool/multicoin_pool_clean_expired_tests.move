@@ -35,6 +35,16 @@ module triex::integration_multicoin_pool_clean_expired_tests {
         bob: ID,
     }
 
+    /// The order an `OrderExpired` reports on, and who it names as expiring it.
+    public struct Expired has copy, drop {
+        order_id: u128,
+        trading_account_id: ID,
+        trader: address,
+        is_bid: bool,
+        original_quantity: u64,
+        canceled_quantity: u64,
+    }
+
     /// A multicoin pool with Alice funded in quote and Bob in quote and GOLD.
     fun setup(test: &mut Scenario): (Fixture, CollectionCap) {
         let (registry_id, collection_id, collection_cap) = mc_utils::setup_registry_with_multicoin(
@@ -193,6 +203,29 @@ module triex::integration_multicoin_pool_clean_expired_tests {
         })
     }
 
+    /// The order and parties of each `OrderExpired` emitted in the current
+    /// transaction.
+    fun expired_orders(): vector<Expired> {
+        event::events_by_type<order_info::OrderExpired>().map!(|e| {
+            let (order_id, _, _) = e.expired_event_parts();
+            let (
+                trading_account_id,
+                trader,
+                is_bid,
+                original_quantity,
+                canceled_quantity,
+            ) = e.expired_event_order_parts();
+            Expired {
+                order_id,
+                trading_account_id,
+                trader,
+                is_bid,
+                original_quantity,
+                canceled_quantity,
+            }
+        })
+    }
+
     /// A bid retired by the cleanup pays its owner exactly what a match would:
     /// two identical bids, one cleaned and one expired by a crossing ask, settle
     /// the same refund, report the same split, and leave only the retention.
@@ -220,6 +253,19 @@ module triex::integration_multicoin_pool_clean_expired_tests {
         let cleaned_events = expired_events();
         assert!(cleaned_events.length() == 1);
         assert!(cleaned_events[0][0] == refund && cleaned_events[0][1] == retained);
+        // Still reported as Alice's bid; the trader is whoever swept it.
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: cleaned.order_id(),
+                    trading_account_id: f.alice,
+                    trader: CHARLIE,
+                    is_bid: true,
+                    original_quantity: QUANTITY,
+                    canceled_quantity: QUANTITY,
+                },
+            ],
+        );
         let (_, quote_after_clean) = settled(&mut test, f.pool_id, f.alice);
         let principal = QUANTITY * PRICE;
         assert!(quote_after_clean - quote_before == principal + refund);
@@ -231,6 +277,18 @@ module triex::integration_multicoin_pool_clean_expired_tests {
         let matched_events = expired_events();
         assert!(matched_events.length() == 1);
         assert!(matched_events[0] == cleaned_events[0]);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: matched.order_id(),
+                    trading_account_id: f.alice,
+                    trader: BOB,
+                    is_bid: true,
+                    original_quantity: QUANTITY,
+                    canceled_quantity: QUANTITY,
+                },
+            ],
+        );
         let (_, quote_after_match) = settled(&mut test, f.pool_id, f.alice);
         assert!(quote_after_match - quote_after_clean == principal + refund);
 
@@ -267,9 +325,88 @@ module triex::integration_multicoin_pool_clean_expired_tests {
         let events = expired_events();
         assert!(events.length() == 1);
         assert!(events[0] == vector[0, 0]);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: ask.order_id(),
+                    trading_account_id: f.bob,
+                    trader: CHARLIE,
+                    is_bid: false,
+                    original_quantity: QUANTITY,
+                    canceled_quantity: QUANTITY,
+                },
+            ],
+        );
         let (base_after, _) = settled(&mut test, f.pool_id, f.bob);
         assert!(base_after - base_before == QUANTITY);
         assert!(!is_resting(&mut test, f.pool_id, f.bob, ask.order_id()));
+
+        unit_test::destroy(collection_cap);
+        end(test);
+    }
+
+    /// A partially filled bid settles only what is left when it is cleaned: the
+    /// principal and the escrow refund on its unfilled half. Settling on the
+    /// original quantity would pay the owner back the half they already traded.
+    #[test]
+    fun cleaned_partially_filled_bid_settles_only_the_remainder() {
+        let mut test = begin(OWNER);
+        let (f, collection_cap) = setup(&mut test);
+        let expire = now(&mut test) + 100;
+
+        let bid = place(&mut test, ALICE, f.pool_id, f.alice, PRICE, true, expire);
+        let full_quote = QUANTITY * PRICE;
+        assert!(bid.maker_fees() == quote_fee::fee_from_scaled_rate(bid.maker_fee_rate(), full_quote));
+        // Half filled by an ask that leaves nothing resting.
+        let remaining = QUANTITY / 2;
+        place_sized(
+            &mut test,
+            BOB,
+            f.pool_id,
+            f.bob,
+            PRICE,
+            QUANTITY - remaining,
+            false,
+            constants::max_u64(),
+        );
+        let remaining_quote = remaining * PRICE;
+        let escrow_left = quote_fee::fee_from_scaled_rate(bid.maker_fee_rate(), remaining_quote);
+        assert!(escrow_left > 0 && escrow_left < bid.maker_fees());
+        let (refund, retained) = quote_fee::split_released_fee(escrow_left, RETENTION_BPS);
+        let (base_before, quote_before) = settled(&mut test, f.pool_id, f.alice);
+
+        set_clock(expire + 1, &mut test);
+        assert!(clean(&mut test, f.pool_id, vector[bid.order_id()]) == 1);
+        let refunds = event::events_by_type<vault::PoolFeesRefunded>();
+        assert!(refunds.length() == 1);
+        let (_, refund_amount, _) = vault::refunded_event_parts(&refunds[0]);
+        assert!(refund_amount == refund);
+        assert!(expired_events() == vector[vector[refund, retained]]);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: bid.order_id(),
+                    trading_account_id: f.alice,
+                    trader: CHARLIE,
+                    is_bid: true,
+                    original_quantity: QUANTITY,
+                    canceled_quantity: remaining,
+                },
+            ],
+        );
+        let (base_after, quote_after) = settled(&mut test, f.pool_id, f.alice);
+        assert!(base_after == base_before);
+        assert!(quote_after - quote_before == remaining_quote + refund);
+        assert!(!is_resting(&mut test, f.pool_id, f.alice, bid.order_id()));
+
+        // The filled half's escrow was charged by the fill and the rest released
+        // here, so none is left locked.
+        test.next_tx(OWNER);
+        {
+            let pool = test.take_shared_by_id<MultiCoinPool<USDC>>(f.pool_id);
+            assert!(pool.locked_maker_fees() == 0);
+            return_shared(pool);
+        };
 
         unit_test::destroy(collection_cap);
         end(test);

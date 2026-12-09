@@ -37,6 +37,12 @@ module triex::book_expire_orders_tests {
         info.order_id()
     }
 
+    fun in_tree_store(book: &Book, bid_id: u128): bool {
+        let (ref, _) = book.bids().slice_find(bid_id);
+
+        !ref.slice_is_null()
+    }
+
     #[test]
     fun expires_from_both_stores_and_skips_the_rest() {
         let mut test = begin(OWNER);
@@ -47,7 +53,7 @@ module triex::book_expire_orders_tests {
         let ids = vector::tabulate!(n, |i| rest(&mut book, price_at(i), true));
         let in_tree = ids[0];
         let in_hot = ids[n - 1];
-        assert!(book.bids().contains(in_tree));
+        assert!(in_tree_store(&book, in_tree));
         assert!(book.hot_bids().any!(|o| o.order_id() == in_hot));
         let unknown = in_tree - 1;
         let batch = vector[in_tree, in_hot, in_tree, unknown];
@@ -67,7 +73,7 @@ module triex::book_expire_orders_tests {
             assert!(!fill.taker_is_bid());
         });
         assert!(book.side_length(true) == n - 2);
-        assert!(!book.bids().contains(in_tree));
+        assert!(!in_tree_store(&book, in_tree));
         assert!(!book.hot_bids().any!(|o| o.order_id() == in_hot));
 
         book.drop_for_testing();
