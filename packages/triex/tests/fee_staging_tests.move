@@ -866,7 +866,7 @@ module triex::fee_staging_tests {
         {
             let mut ta = test.take_shared_by_id<TradingAccount>(bob);
             let gold = test.take_from_sender<multicoin::Balance>();
-            ta.deposit_multicoin(&gate, gold, test.ctx());
+            ta.deposit_multicoin(gold, test.ctx());
             return_shared(ta);
         };
         destroy(gate);

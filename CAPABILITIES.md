@@ -75,7 +75,7 @@ pool stores only the id of the pricing class it belongs to.
 | `update_class` | Re-price an existing class for **every pool in it**: the ladder and the cancel retention together, staged for the next epoch. Direct admin control of pricing deliberately **replaces DeepBook's upstream proposal/voting system**, which is disabled in this fork (CRED carries no voting rights). |
 | `set_default_class` / `set_multicoin_default_class` | Choose the class new pools of a quote are born into. Affects pools created afterwards only. |
 | `halt_trading` / `resume_trading` | **The kill switch.** One transaction stops every new order, swap and permissionless pool creation on every pool, because they all read this object. Exits stay open; see below. Idempotent, and announced with `TradingHaltChanged`. |
-| `enable_version` / `disable_version` | **The version gate.** Allow or retire a package version, **including the one running**, on the registry and on `FeePolicy` in one call, so the two sets cannot drift. Retiring a version stops that version's code, at once, in every `TradingAccount` entry point that creates an account, moves funds, mints a cap or makes a proof (revoking a cap stays open), in every `FeePolicy` write except `halt_trading`, and in every new order, swap and pool creation on every pool. What it can still do on a pool ends when that pool's cached set is refreshed after the disable (`update_pool_allowed_versions`, permissionless). Both switches are exempt from the gate, so a retired version can always be re-enabled. See below. |
+| `enable_version` / `disable_version` | **The version gate.** Allow or retire a package version, **including the one running**, on the registry and on `FeePolicy` in one call, so the two sets cannot drift. Retiring a version stops that version's code, at once, in every `TradingAccount` entry point that creates an account, mints a cap or makes a proof (revoking a cap, deposits and withdrawals stay open), in every `FeePolicy` write except `halt_trading`, and in every new order, swap and pool creation on every pool. What it can still do on a pool ends when that pool's cached set is refreshed after the disable (`update_pool_allowed_versions`, permissionless). Both switches are exempt from the gate, so a retired version can always be re-enabled. See below. |
 
 #### How high fees can be set, and how fast
 
@@ -226,10 +226,12 @@ claim events are the record of it.
 The cap's financial reach is limited to **fee revenue and fee rates** — subject
 to the 20% cap and the one-epoch notice described above. It cannot:
 
-- Move user funds held in any `TradingAccount` (deposit or withdraw them). It
-  *can* freeze them: retiring every allowed version with `disable_version` stops
-  every deposit, withdrawal and proof until a version is enabled again. See the
-  version gate below.
+- Move user funds held in any `TradingAccount` (deposit or withdraw them), or
+  stop their owner moving them: deposits and withdrawals pass no gate and read
+  no shared object. It *can* freeze funds that are in a pool: retiring every
+  allowed version with `disable_version` stops every proof, and with it every
+  cancel and settled-balance withdrawal, until a version is enabled again. See
+  the version gate below.
 - Take a hub operator's accrued share: `withdrawable_pool_fees()` subtracts
   `operator_owed` in full — a sweep pays the operator's share to the operator and
   can never reach it. (What the cap *does* keep is the sub-unit flooring
@@ -259,12 +261,17 @@ funds. `resume_trading` lifts it, and resting orders carry on where they were.
 **`fee_policy::enable_version` / `disable_version` is the version gate, and
 retiring the running version is the full freeze.** The registry and `FeePolicy`
 hold the same set of allowed package versions, changed together by these two
-calls. The copy on `FeePolicy` is read by every `TradingAccount` entry point and
-by every order, swap and pool creation, so one transaction retires a version's
-code from all of them at once: no account can be created, funded, drained or
-traded from through it, no proof made, no cap minted, nothing new placed on any
-pool, and no `FeePolicy` write made except `halt_trading`. Revoking a cap stays
-open, so an owner can kill a leaked cap even during a freeze. What a retired
+calls. The copy on `FeePolicy` is read by every `TradingAccount` entry point that
+creates an account, mints a cap or makes a proof, and by every order, swap and
+pool creation, so one transaction retires a version's code from all of them at
+once: no account can be created or traded from through it, no proof made, no
+cap minted, nothing new placed on any pool, and no `FeePolicy` write made
+except `halt_trading`. Revoking a cap stays open, so an owner can kill a leaked
+cap even during a freeze. So do deposits to and withdrawals from a
+`TradingAccount`, deliberately: they read no shared object, so neither a
+freeze nor a sender crowding `FeePolicy` (TRIEX-149) can hold funds in an
+account. The price is that a retired version's deposit and withdraw code stays
+callable. What a retired
 version keeps is each pool whose own cached set has not been refreshed since:
 everything there that takes on no new exposure — cancels, modifications and
 settled-balance withdrawals (given a proof from a version still allowed),
@@ -278,14 +285,17 @@ Its intended use is the end of an upgrade: allow the new version, retire the
 old one, which leaves the new one running, then refresh every pool once more so
 the old version loses what it kept there. Any package that calls Triex keeps
 calling the version it was published or upgraded against, so each has to be
-upgraded to the new version before the old one is retired, or its users are
-frozen with it — for good, if it can no longer be upgraded. The pinned hub
+upgraded to the new version before the old one is retired, or its users
+cannot trade through it — for good, if it can no longer be upgraded. The pinned hub
 adapter is such a package by design, which is why `OperatorPayouts` stays
 outside the gate: registration's off switch is `clear_operator_adapter`, which
 acts on the object and so on every version at once. Any other immutable package
-that owns accounts through `new_with_uid_owner_and_caps` is frozen for good once
-its version is retired. Retiring the running version with no successor allowed stops every
-account, so unlike the halt it traps funds for as long as it lasts.
+that owns accounts through `new_with_uid_owner_and_caps` can never trade from
+them again once its version is retired, though it can still move their
+balances. Retiring the running version with no successor allowed stops every
+proof, so unlike the halt it traps funds that are in a pool (resting orders and
+settled balances) for as long as it lasts; balances in a `TradingAccount` stay
+withdrawable.
 
 Both are reversible: `resume_trading` and `enable_version` restore service, and
 `disable_version` / `enable_version` (and `halt_trading`) bypass the version gate
@@ -350,10 +360,11 @@ The owner can revoke any of the three at any time with `revoke_trade_cap`
 (despite the name, it revokes all three kinds by removing the cap ID from the
 account's allow-list — the revoked cap object becomes inert).
 
-Minting and using these caps passes the version gate (section 1), like every
-other account entry point that creates an account, moves funds or makes a
-proof: each takes the shared `FeePolicy`. Revoking one does not, so an owner can
-always kill a leaked cap.
+Minting caps and trading with a `TradeCap` pass the version gate (section 1),
+like every other account entry point that creates an account or makes a proof:
+each takes the shared `FeePolicy`. Depositing and withdrawing with a cap do not,
+so a crowded `FeePolicy` or a retired version never holds funds in an account.
+Revoking a cap does not either, so an owner can always kill a leaked cap.
 
 **Operator relevance:** these caps give the *operator qua operator* no power.
 The `TriexAdminCap` cannot mint, use, or revoke them. Trinary Exchange
@@ -402,11 +413,11 @@ With the `TriexAdminCap` (and its `UpgradeCap`s), Trinary Exchange can:
    redeployment.
 4. **Gate protocol versions** — enable/disable package versions: the
    full-freeze lever (the halt is the pause that traps nothing). Retiring every
-   allowed version freezes every `TradingAccount` as well, until one is enabled
-   again.
+   allowed version stops all trading and every proof, so funds in pools stay
+   there until one is enabled again; account balances stay withdrawable.
 5. **Upgrade the code** — subject to Sui upgrade rules; this is the root of
    trust everything else rests on.
 
 It cannot custody or move user balances (though the version gate can freeze
-them), interfere with user orders, delegate itself into a user's
+what is in a pool), interfere with user orders, delegate itself into a user's
 TradingAccount, or mint CRED (absent a token package upgrade).

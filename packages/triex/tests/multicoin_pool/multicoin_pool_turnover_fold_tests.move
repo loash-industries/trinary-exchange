@@ -81,7 +81,7 @@ module triex::multicoin_pool_turnover_fold_tests {
         {
             let mut ta = test.take_shared_by_id<TradingAccount>(trading_account_id);
             let gold = test.take_from_sender<multicoin::Balance>();
-            ta.deposit_multicoin(&gate, gold, test.ctx());
+            ta.deposit_multicoin(gold, test.ctx());
             return_shared(ta);
         };
         destroy(gate);
@@ -382,7 +382,7 @@ module triex::multicoin_pool_turnover_fold_tests {
         {
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(gold);
             let mut ta = test.take_shared_by_id<TradingAccount>(alice);
-            let coin = ta.withdraw_all<USDC>(&gate, test.ctx());
+            let coin = ta.withdraw_all<USDC>(test.ctx());
             pool.fold_pending_turnover(&mut ta, test.ctx());
             destroy(coin);
             return_shared(ta);

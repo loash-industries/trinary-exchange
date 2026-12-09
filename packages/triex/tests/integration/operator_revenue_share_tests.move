@@ -143,7 +143,7 @@ module triex::integration_hub_revenue_share_tests {
         let mut bob = test.take_shared_by_id<TradingAccount>(bob_ta);
         let gold = test.take_from_sender<multicoin::Balance>();
         let gate = fee_policy::gate_for_testing(test.ctx());
-        bob.deposit_multicoin(&gate, gold, test.ctx());
+        bob.deposit_multicoin(gold, test.ctx());
         unit_test::destroy(gate);
         return_shared(bob);
 

@@ -392,7 +392,7 @@ module triex::pool_deep_book_tests {
                 1_000 * constants::float_scaling(),
                 test.ctx(),
             );
-            trading_account.deposit(&gate, top_up, test.ctx());
+            trading_account.deposit(top_up, test.ctx());
             let trade_proof = trading_account.generate_proof_as_owner(&gate, test.ctx());
             pool.cancel_orders<SUI, USDC>(
                 &mut trading_account,

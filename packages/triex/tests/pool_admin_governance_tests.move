@@ -175,8 +175,8 @@ fun admin_fee_change_affects_trades_ok() {
     let spam_coin = coin::mint_for_testing<SPAM>(1000000 * constants::float_scaling(), test.ctx());
     let usdc_coin = coin::mint_for_testing<USDC>(1000000 * constants::float_scaling(), test.ctx());
     
-    trading_account.deposit(&gate, spam_coin);
-    trading_account.deposit(&gate, usdc_coin);
+    trading_account.deposit(spam_coin);
+    trading_account.deposit(usdc_coin);
     destroy(gate);
     
     // Admin reduces fee from 2% to 0.5%

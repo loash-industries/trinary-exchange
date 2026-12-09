@@ -162,7 +162,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         test.next_tx(trader);
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut ta = trading_account::new(&gate, test.ctx());
-        ta.deposit(&gate, mint_for_testing<QuoteAsset>(LARGE_BALANCE, test.ctx()), test.ctx());
+        ta.deposit(mint_for_testing<QuoteAsset>(LARGE_BALANCE, test.ctx()), test.ctx());
         destroy(gate);
         let id = object::id(&ta);
         transfer::public_share_object(ta);
@@ -195,7 +195,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         {
             let mut alice_bm = test.take_shared_by_id<TradingAccount>(alice_bm_id);
             let nfts = test.take_from_sender<multicoin::Balance>();
-            alice_bm.deposit_multicoin(&gate, nfts, test.ctx());
+            alice_bm.deposit_multicoin(nfts, test.ctx());
             return_shared(alice_bm);
         };
         destroy(gate);
@@ -287,7 +287,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ9>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ9>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id
@@ -346,7 +346,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ6>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ6>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id
@@ -398,7 +398,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ6>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ6>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id
@@ -449,7 +449,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ2>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ2>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id
@@ -504,7 +504,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ1>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ1>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id
@@ -557,7 +557,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
         let gate = fee_policy::gate_for_testing(test.ctx());
         let alice_bm_id = {
             let mut ta = trading_account::new(&gate, test.ctx());
-            ta.deposit(&gate, mint_for_testing<MQ1>(LARGE_BALANCE, test.ctx()), test.ctx());
+            ta.deposit(mint_for_testing<MQ1>(LARGE_BALANCE, test.ctx()), test.ctx());
             let id = object::id(&ta);
             transfer::public_share_object(ta);
             id

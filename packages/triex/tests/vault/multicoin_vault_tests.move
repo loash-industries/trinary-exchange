@@ -55,8 +55,8 @@ module triex::multicoin_vault_tests {
         let mut trading_account = trading_account::new(&gate, test.ctx());
 
         // Deposit Coin-based assets
-        trading_account.deposit(&gate, mint_for_testing<USDC>(coin_amount, test.ctx()), test.ctx());
-        trading_account.deposit(&gate, mint_for_testing<CRED>(coin_amount, test.ctx()), test.ctx());
+        trading_account.deposit(mint_for_testing<USDC>(coin_amount, test.ctx()), test.ctx());
+        trading_account.deposit(mint_for_testing<CRED>(coin_amount, test.ctx()), test.ctx());
 
         // Deposit MultiCoin balance
         if (multicoin_amount > 0) {
@@ -85,7 +85,7 @@ module triex::multicoin_vault_tests {
             test.next_tx(sender);
             let mut trading_account_mut = test.take_shared_by_id<TradingAccount>(id);
             let multicoin_bal = test.take_from_sender<MultiCoinBalance>();
-            trading_account_mut.deposit_multicoin(&gate, multicoin_bal, test.ctx());
+            trading_account_mut.deposit_multicoin(multicoin_bal, test.ctx());
             return_shared(trading_account_mut);
         };
         destroy(gate);

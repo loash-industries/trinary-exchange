@@ -148,8 +148,8 @@ module triex::pool_quote_decimal_precision_tests {
         test.next_tx(trader);
         let gate = fee_policy::gate_for_testing(test.ctx());
         let mut ta = trading_account::new(&gate, test.ctx());
-        ta.deposit(&gate, mint_for_testing<SUI>(LARGE_BALANCE, test.ctx()), test.ctx());
-        ta.deposit(&gate, mint_for_testing<QuoteAsset>(LARGE_BALANCE, test.ctx()), test.ctx());
+        ta.deposit(mint_for_testing<SUI>(LARGE_BALANCE, test.ctx()), test.ctx());
+        ta.deposit(mint_for_testing<QuoteAsset>(LARGE_BALANCE, test.ctx()), test.ctx());
         destroy(gate);
         let id = object::id(&ta);
         transfer::public_share_object(ta);

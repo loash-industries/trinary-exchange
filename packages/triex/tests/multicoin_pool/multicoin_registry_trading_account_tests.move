@@ -68,7 +68,7 @@ module triex::integration_multicoin_registry_trading_account_tests {
         test.next_tx(ALICE);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(ta_id);
         let multicoin_balance = test.take_from_sender<multicoin::Balance>();
-        trading_account.deposit_multicoin(&gate, multicoin_balance, test.ctx());
+        trading_account.deposit_multicoin(multicoin_balance, test.ctx());
         unit_test::destroy(gate);
 
         // Verify balance
@@ -114,14 +114,13 @@ module triex::integration_multicoin_registry_trading_account_tests {
         test.next_tx(ALICE);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(ta_id);
         let multicoin_balance = test.take_from_sender<multicoin::Balance>();
-        trading_account.deposit_multicoin(&gate, multicoin_balance, test.ctx());
+        trading_account.deposit_multicoin(multicoin_balance, test.ctx());
         return_shared(trading_account);
 
         // Withdraw some MultiCoin
         test.next_tx(ALICE);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(ta_id);
         let withdrawn = trading_account.withdraw_multicoin(
-            &gate,
             collection_id,
             ASSET_GOLD,
             400,
@@ -173,14 +172,13 @@ module triex::integration_multicoin_registry_trading_account_tests {
         test.next_tx(ALICE);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(ta_id);
         let multicoin_balance = test.take_from_sender<multicoin::Balance>();
-        trading_account.deposit_multicoin(&gate, multicoin_balance, test.ctx());
+        trading_account.deposit_multicoin(multicoin_balance, test.ctx());
         return_shared(trading_account);
 
         // Withdraw all MultiCoin
         test.next_tx(ALICE);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(ta_id);
         let withdrawn = trading_account.withdraw_all_multicoin(
-            &gate,
             collection_id,
             ASSET_GOLD,
             test.ctx(),
@@ -249,9 +247,9 @@ module triex::integration_multicoin_registry_trading_account_tests {
         let gold = test.take_from_sender<multicoin::Balance>();
         let silver = test.take_from_sender<multicoin::Balance>();
         let iron = test.take_from_sender<multicoin::Balance>();
-        trading_account.deposit_multicoin(&gate, gold, test.ctx());
-        trading_account.deposit_multicoin(&gate, silver, test.ctx());
-        trading_account.deposit_multicoin(&gate, iron, test.ctx());
+        trading_account.deposit_multicoin(gold, test.ctx());
+        trading_account.deposit_multicoin(silver, test.ctx());
+        trading_account.deposit_multicoin(iron, test.ctx());
         unit_test::destroy(gate);
 
         // Verify balances

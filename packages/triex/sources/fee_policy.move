@@ -50,10 +50,11 @@
 ///
 /// For the same reason it carries the version gate. `allowed_versions` names
 /// the package versions allowed to take on new exposure, to write this object,
-/// and to create, fund, drain or trade from a `TradingAccount`, so
+/// and to create, trade from or mint caps for a `TradingAccount`, so
 /// `disable_version` takes all of that away from a version in one transaction,
-/// on every pool and every account at once. See `disable_version` for what it
-/// reaches and what it leaves.
+/// on every pool and every account at once. Deposits to and withdrawals from
+/// an account are deliberately outside it: they must not queue behind this
+/// object. See `disable_version` for what it reaches and what it leaves.
 module triex::fee_policy {
     use std::type_name::{Self, TypeName};
     use sui::{
@@ -460,8 +461,8 @@ module triex::fee_policy {
     /// on new exposure. Admin functions are not restricted either.
     ///
     /// The full freeze is a separate lever: `disable_version` on the running
-    /// version. It closes every `TradingAccount` too, and with them every
-    /// `TradeProof`, so it does trap funds; see there. Reach for the halt first.
+    /// version. It closes every `TradeProof` too, so funds resting in orders
+    /// stay there until they expire; see there. Reach for the halt first.
     ///
     /// Idempotent, so a halt can never fail because someone already halted.
     /// Like the two version switches, and unlike every other write here, it is
@@ -510,9 +511,11 @@ module triex::fee_policy {
     ///   every pool read this object (`assert_trading_live`);
     /// - write this object (every writer is gated except `halt_trading` and
     ///   the two version switches);
-    /// - create, fund, drain or trade from any `TradingAccount`, or mint its
-    ///   caps: every account entry point that does any of that, proof
-    ///   generation included, reads this set. Revoking a cap stays open.
+    /// - create or trade from any `TradingAccount`, or mint its caps: every
+    ///   account entry point that does any of that, proof generation
+    ///   included, reads this set. Revoking a cap stays open, and so do
+    ///   deposits and withdrawals, which read no shared object at all so that
+    ///   crowding this one can never hold funds in an account.
     ///
     /// What it still reaches is a pool whose own cached set has not been
     /// refreshed since: there, everything that takes on no new exposure.
@@ -526,14 +529,19 @@ module triex::fee_policy {
     ///
     /// Retiring an old version after an upgrade leaves the new one running.
     /// Retiring the running one is the full freeze, and unlike the halt it
-    /// traps funds: no deposit, withdrawal or proof works until a version is
-    /// enabled again. So does retiring a version another package is still
-    /// linked against: a package calling into Triex keeps calling the version
-    /// it was published or upgraded against, so upgrade it first. A package
-    /// that can no longer be upgraded is cut off for good: the pinned hub
-    /// adapter by design, or any immutable package owning accounts through
-    /// `new_with_uid_owner_and_caps`. The adapter is why `OperatorPayouts`
-    /// takes no part in this gate.
+    /// traps funds that are in a pool: no proof works until a version is
+    /// enabled again, so no cancel or settled-balance withdrawal does either.
+    /// Balances already in a `TradingAccount` are not trapped: deposits and
+    /// withdrawals take no part in this gate.
+    ///
+    /// Retiring a version another package is still linked against cuts that
+    /// package off from trading the same way: a package calling into Triex
+    /// keeps calling the version it was published or upgraded against, so
+    /// upgrade it first. A package that can no longer be upgraded is cut off
+    /// for good: the pinned hub adapter by design, or any immutable package
+    /// owning accounts through `new_with_uid_owner_and_caps`, which can still
+    /// move those accounts' balances but never trade from them again. The
+    /// adapter is why `OperatorPayouts` takes no part in this gate.
     ///
     /// Not version-gated, so it works from any version, and `enable_version`
     /// undoes it.
@@ -782,7 +790,7 @@ module triex::fee_policy {
 
     /// The version gate: aborts unless the package version running this code
     /// is allowed. Every `TradingAccount` entry point that creates an account,
-    /// moves funds, mints a cap, or produces a proof calls it, as does every
+    /// mints a cap, or produces a proof calls it, as does every
     /// write to this object except `halt_trading` and the version switches.
     public(package) fun assert_version_enabled(self: &FeePolicy) {
         assert!(
@@ -900,7 +908,7 @@ module triex::fee_policy {
     #[test_only]
     /// A `FeePolicy` carrying nothing but a version gate that allows the
     /// running version: no classes, no hub-share state, no events. For fixtures
-    /// that create, fund or trade from a `TradingAccount` without the shared
+    /// that create or trade from a `TradingAccount` without the shared
     /// policy at hand, since the account entry points read nothing else from
     /// it. Tests of the gate itself go through the shared policy.
     public fun gate_for_testing(ctx: &mut TxContext): FeePolicy {
