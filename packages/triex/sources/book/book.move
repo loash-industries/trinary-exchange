@@ -542,6 +542,10 @@ module triex::book {
     /// each other — and a repeated id is just absent the second time. Expiry is the
     /// match's own test, `timestamp > expire_timestamp`, so an order is still live
     /// on its expiry instant.
+    ///
+    /// Each id is located once, and the expiry test reads it through an immutable
+    /// borrow: a live order in the tree must not have its slice written back just
+    /// for having been looked at, and a sweep is mostly live orders.
     public(package) fun expire_orders(
         self: &mut Book,
         order_ids: &vector<u128>,
@@ -553,13 +557,26 @@ module triex::book {
         while (i < order_ids.length()) {
             let order_id = order_ids[i];
             i = i + 1;
-            if (!self.contains_order(order_id)) continue;
-            let order = self.borrow_order_mut(order_id);
-            if (timestamp <= order.expire_timestamp()) continue;
+            let (is_bid, _, _) = utils::decode_order_id(order_id);
+
+            let at = hot_find(if (is_bid) &self.hot_bids else &self.hot_asks, order_id);
+            let mut order = if (at.is_some()) {
+                let ix = at.destroy_some();
+                let hot = if (is_bid) &mut self.hot_bids else &mut self.hot_asks;
+                if (timestamp <= hot.borrow(ix).expire_timestamp()) continue;
+                hot.remove(ix)
+            } else {
+                let side = if (is_bid) &mut self.bids else &mut self.asks;
+                let (ref, off) = side.slice_find(order_id);
+                if (ref.slice_is_null()) continue;
+                if (timestamp <= slice_borrow(side.borrow_slice(ref), off).expire_timestamp()) {
+                    continue
+                };
+                side.remove(order_id)
+            };
 
             // Generated as against a taker on the opposite side, which is what
             // makes settlement return the maker's principal in the right asset.
-            let (is_bid, _, _) = utils::decode_order_id(order_id);
             let remaining = order.quantity() - order.filled_quantity();
             fills.push_back(order.generate_fill(
                 timestamp,
@@ -568,18 +585,9 @@ module triex::book {
                 false,
                 price_scaling,
             ));
-            self.remove_order(order_id);
         };
 
         fills
-    }
-
-    /// Whether `order_id` is resting on either store. Never aborts.
-    fun contains_order(self: &Book, order_id: u128): bool {
-        let (is_bid, _, _) = utils::decode_order_id(order_id);
-        let hot = if (is_bid) &self.hot_bids else &self.hot_asks;
-
-        hot_find(hot, order_id).is_some() || self.book_side(order_id).contains(order_id)
     }
 
     /// #ref:order_query

@@ -30,6 +30,16 @@ module triex::pool_clean_expired_tests {
         bob: ID,
     }
 
+    /// The order an `OrderExpired` reports on, and who it names as expiring it.
+    public struct Expired has copy, drop {
+        order_id: u128,
+        trading_account_id: ID,
+        trader: address,
+        is_bid: bool,
+        original_quantity: u64,
+        canceled_quantity: u64,
+    }
+
     fun setup(test: &mut Scenario): Fixture {
         let registry_id = pool_test_utils::setup_test(OWNER, test);
         let funds = 1000000 * constants::float_scaling();
@@ -146,6 +156,29 @@ module triex::pool_clean_expired_tests {
         })
     }
 
+    /// The order and parties of each `OrderExpired` emitted in the current
+    /// transaction.
+    fun expired_orders(): vector<Expired> {
+        event::events_by_type<order_info::OrderExpired>().map!(|e| {
+            let (order_id, _, _) = e.expired_event_parts();
+            let (
+                trading_account_id,
+                trader,
+                is_bid,
+                original_quantity,
+                canceled_quantity,
+            ) = e.expired_event_order_parts();
+            Expired {
+                order_id,
+                trading_account_id,
+                trader,
+                is_bid,
+                original_quantity,
+                canceled_quantity,
+            }
+        })
+    }
+
     /// Two identical bids, one cleaned and one expired by a crossing ask, settle
     /// the same refund and report the same split.
     #[test]
@@ -171,6 +204,19 @@ module triex::pool_clean_expired_tests {
         assert!(refund_ta == f.alice);
         let cleaned_events = expired_events();
         assert!(cleaned_events == vector[vector[refund, retained]]);
+        // Still reported as Alice's bid; the trader is whoever swept it.
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: cleaned.order_id(),
+                    trading_account_id: f.alice,
+                    trader: CHARLIE,
+                    is_bid: true,
+                    original_quantity: quantity(),
+                    canceled_quantity: quantity(),
+                },
+            ],
+        );
         let (_, quote_after_clean) = settled(&mut test, &f, f.alice);
         // 100 at a price of 2.
         let principal = 200 * constants::float_scaling();
@@ -179,6 +225,18 @@ module triex::pool_clean_expired_tests {
 
         place(&mut test, BOB, &f, f.bob, price(), false, constants::max_u64());
         assert!(expired_events() == cleaned_events);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: matched.order_id(),
+                    trading_account_id: f.alice,
+                    trader: BOB,
+                    is_bid: true,
+                    original_quantity: quantity(),
+                    canceled_quantity: quantity(),
+                },
+            ],
+        );
         let (_, quote_after_match) = settled(&mut test, &f, f.alice);
         assert!(quote_after_match - quote_after_clean == principal + refund);
 
@@ -232,6 +290,18 @@ module triex::pool_clean_expired_tests {
         assert!(clean(&mut test, &f, vector[boundary_ask.order_id()]) == 1);
         assert!(event::events_by_type<vault::PoolFeesRefunded>().is_empty());
         assert!(expired_events() == vector[vector[0, 0]]);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: boundary_ask.order_id(),
+                    trading_account_id: f.bob,
+                    trader: CHARLIE,
+                    is_bid: false,
+                    original_quantity: quantity(),
+                    canceled_quantity: quantity(),
+                },
+            ],
+        );
         let (base_after, _) = settled(&mut test, &f, f.bob);
         assert!(base_after - base_before == quantity());
         assert!(!is_resting(&mut test, &f, f.bob, boundary_ask.order_id()));
@@ -258,6 +328,74 @@ module triex::pool_clean_expired_tests {
         set_clock(expire + 1, &mut test);
         assert!(clean(&mut test, &f, vector[bid.order_id()]) == 1);
         assert!(!is_resting(&mut test, &f, f.alice, bid.order_id()));
+
+        end(test);
+    }
+
+    /// A partially filled bid settles only what is left when it is cleaned: the
+    /// principal and the escrow refund on its unfilled half. Settling on the
+    /// original quantity would pay the owner back the half they already traded.
+    #[test]
+    fun cleaned_partially_filled_bid_settles_only_the_remainder() {
+        let mut test = begin(OWNER);
+        let f = setup(&mut test);
+        let expire = pool_test_utils::get_time(&mut test) + 100;
+
+        let bid = place(&mut test, ALICE, &f, f.alice, price(), true, expire);
+        // 100 at a price of 2.
+        let full_quote = 200 * constants::float_scaling();
+        assert!(bid.maker_fees() == quote_fee::fee_from_scaled_rate(bid.maker_fee_rate(), full_quote));
+        // Half filled by an ask that leaves nothing resting.
+        let remaining = quantity() / 2;
+        place_sized(
+            &mut test,
+            BOB,
+            &f,
+            f.bob,
+            price(),
+            quantity() - remaining,
+            false,
+            constants::max_u64(),
+        );
+        // 50 at a price of 2.
+        let remaining_quote = 100 * constants::float_scaling();
+        let escrow_left = quote_fee::fee_from_scaled_rate(bid.maker_fee_rate(), remaining_quote);
+        assert!(escrow_left > 0 && escrow_left < bid.maker_fees());
+        let (refund, retained) = quote_fee::split_released_fee(escrow_left, RETENTION_BPS);
+        let (base_before, quote_before) = settled(&mut test, &f, f.alice);
+
+        set_clock(expire + 1, &mut test);
+        assert!(clean(&mut test, &f, vector[bid.order_id()]) == 1);
+        let refunds = event::events_by_type<vault::PoolFeesRefunded>();
+        assert!(refunds.length() == 1);
+        let (_, refund_amount, _) = vault::refunded_event_parts(&refunds[0]);
+        assert!(refund_amount == refund);
+        assert!(expired_events() == vector[vector[refund, retained]]);
+        assert!(
+            expired_orders() == vector[
+                Expired {
+                    order_id: bid.order_id(),
+                    trading_account_id: f.alice,
+                    trader: CHARLIE,
+                    is_bid: true,
+                    original_quantity: quantity(),
+                    canceled_quantity: remaining,
+                },
+            ],
+        );
+        let (base_after, quote_after) = settled(&mut test, &f, f.alice);
+        assert!(base_after == base_before);
+        assert!(quote_after - quote_before == remaining_quote + refund);
+        assert!(!is_resting(&mut test, &f, f.alice, bid.order_id()));
+
+        // The filled half's escrow was charged by the fill and the rest released
+        // here, so none is left locked.
+        test.next_tx(OWNER);
+        {
+            let pool = test.take_shared_by_id<Pool<SUI, USDC>>(f.pool_id);
+            assert!(pool.locked_maker_fees() == 0);
+            return_shared(pool);
+        };
 
         end(test);
     }

@@ -164,6 +164,19 @@ module triex::order_info {
         (self.order_id, self.fee_refunded, self.fee_retained)
     }
 
+    #[test_only]
+    /// Who and what an `OrderExpired` reports: `(trading_account_id, trader,
+    /// is_bid, original_quantity, base_asset_quantity_canceled)`.
+    public fun expired_event_order_parts(self: &OrderExpired): (ID, address, bool, u64, u64) {
+        (
+            self.trading_account_id,
+            self.trader,
+            self.is_bid,
+            self.original_quantity,
+            self.base_asset_quantity_canceled,
+        )
+    }
+
     /// Emitted when an order is fully filled.
     public struct OrderFullyFilled has copy, drop, store {
         pool_id: ID,

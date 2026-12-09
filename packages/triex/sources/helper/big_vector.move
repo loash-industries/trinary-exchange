@@ -214,16 +214,6 @@ module triex::big_vector {
         self.depth
     }
 
-    /// Whether `self` holds an element at key `key`. Unlike `borrow` and
-    /// `remove`, never aborts on a missing key.
-    public(package) fun contains<E: store>(self: &BigVector<E>, key: u128): bool {
-        if (self.root_id == NO_SLICE) return false;
-
-        let (_, leaf, off) = self.find_leaf(key);
-
-        off < leaf.keys.length() && leaf.keys[off] == key
-    }
-
     /// Access the element at index `ix` in `self`.
     public(package) fun borrow<E: store>(self: &BigVector<E>, ix: u128): &E {
         let (ref, offset) = self.slice_around(ix);
@@ -324,6 +314,23 @@ module triex::big_vector {
         };
 
         (SliceRef { ix }, off)
+    }
+
+    /// Like `slice_around`, but returns `(NO_SLICE, 0)` instead of
+    /// aborting when `key` is not in `self`. The lookup only reads, so
+    /// probing a key that turns out to need no change dirties nothing.
+    public(package) fun slice_find<E: store>(self: &BigVector<E>, key: u128): (SliceRef, u64) {
+        if (self.root_id == NO_SLICE) {
+            return (SliceRef { ix: NO_SLICE }, 0)
+        };
+
+        let (ix, leaf, off) = self.find_leaf(key);
+
+        if (off >= leaf.keys.length() || key != leaf.keys[off]) {
+            (SliceRef { ix: NO_SLICE }, 0)
+        } else {
+            (SliceRef { ix }, off)
+        }
     }
 
     /// Find the slice that contains the key-value pair corresponding
