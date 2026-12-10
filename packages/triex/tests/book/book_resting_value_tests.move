@@ -74,7 +74,7 @@ module triex::book_resting_value_tests {
             expire,
             book.price_scaling(),
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         info
     }
@@ -104,7 +104,7 @@ module triex::book_resting_value_tests {
             constants::max_u64(),
             book.price_scaling(),
         );
-        book.create_order(&mut info, now);
+        book.create_order(&mut info, constants::max_price_sig_figs(), now);
 
         info
     }

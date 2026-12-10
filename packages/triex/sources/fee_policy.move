@@ -43,6 +43,13 @@
 /// Rates are capped at `MAX_TAKER_FEE` / `MAX_MAKER_FEE`, which bounds what any
 /// of the above can ever charge.
 ///
+/// A class also carries its pools' **price precision**: the most significant
+/// figures a price may have to rest on the book. It is not a fee, but it is a
+/// rule every order that can rest on the class is held to (one that cannot, an
+/// IOC, FOK or market order, is exempt), read in the same borrow as the rates,
+/// and it changes the same way: `update_class_price_sig_figs` stages it for the
+/// next epoch, on the class's one clock. See `ClassSchedule`.
+///
 /// Because every order on every pool already reads this object, it is also
 /// where the exchange-wide halt lives: `halt_trading` flips one flag and the
 /// next order, swap or permissionless pool creation anywhere aborts, with no
@@ -97,6 +104,9 @@ module triex::fee_policy {
     /// The package version running this call has been retired with
     /// `disable_version`. Call the current package instead.
     const EPackageVersionDisabled: u64 = 18;
+    /// A class's price precision must be between
+    /// `constants::min_price_sig_figs()` and `constants::max_price_sig_figs()`.
+    const EInvalidPriceSigFigs: u64 = 19;
 
     // === Constants ===
     /// Rates are quoted in whole basis points. The scaled representation is finer
@@ -134,6 +144,15 @@ module triex::fee_policy {
     /// own. Live from the first fill on a freshly published policy, so it is a
     /// deploy-time commitment rather than an opt-in — see `new_policy`.
     const GENESIS_OPERATOR_SHARE_BPS: u64 = 2000; // 20% to the hub operator
+
+    /// Launch price precision, written by `bootstrap_quote`. Four significant
+    /// figures holds a multicoin pool's price to steps of 0.01% to 0.1% of
+    /// itself. It is the rule EVE Online's market applies to standing orders, and
+    /// for the reason it matters here: on a thin item book, a finer grid lets an
+    /// order be outbid by a rounding error. Coin pools trade token against token,
+    /// where finer pricing is usual, and get one figure more.
+    const GENESIS_COIN_PRICE_SIG_FIGS: u8 = 5;
+    const GENESIS_MULTICOIN_PRICE_SIG_FIGS: u8 = 4;
 
     /// Coin pools: 1.10% taker / 0.90% maker at the entry tier, down to
     /// 0.55% / 0.45% at the top.
@@ -256,6 +275,14 @@ module triex::fee_policy {
         /// on are held to; applying it any sooner would re-price placements
         /// mid-epoch, which the ladder is staged precisely to avoid.
         next_cancel_retention_bps: u64,
+        /// The most significant figures a limit price on this class's pools may
+        /// have: see `order_info::validate_inputs`.
+        /// `constants::max_price_sig_figs()` admits every price.
+        price_sig_figs: u8,
+        /// Precision staged to take over at `effective_epoch`, the one clock all
+        /// of a class's staged values share. Only new orders are checked, so a
+        /// change never touches an order already resting.
+        next_price_sig_figs: u8,
     }
 
     /// Dynamic-field key for a pool's staged move to another class.
@@ -277,6 +304,15 @@ module triex::fee_policy {
         schedule: FeeSchedule,
         effective_epoch: u64,
         cancel_retention_bps: u64,
+    }
+
+    /// The price precision of `class_id` was set: at its creation, effective at
+    /// once, or by `update_class_price_sig_figs`, effective at `effective_epoch`.
+    public struct ClassPriceSigFigsUpdated has copy, drop {
+        class_id: u16,
+        quote: TypeName,
+        price_sig_figs: u8,
+        effective_epoch: u64,
     }
 
     /// The class new pools of `quote` are born into changed. `multicoin`
@@ -386,9 +422,9 @@ module triex::fee_policy {
 
     // === Public-Mutative Functions * ADMIN * ===
     /// Stand up the launch pricing for `QuoteAsset`: create its coin and multicoin
-    /// classes on the genesis ladder and register both as the defaults new pools of
-    /// that quote are born into. The entire post-publish fee setup for one quote,
-    /// in one transaction.
+    /// classes on the genesis ladder and genesis price precision, and register
+    /// both as the defaults new pools of that quote are born into. The entire
+    /// post-publish fee setup for one quote, in one transaction.
     ///
     /// This is not optional plumbing. `FeePolicy` ships empty and `create_pool`
     /// resolves `default_class` for its quote, so until this has run for a quote,
@@ -431,6 +467,7 @@ module triex::fee_policy {
             coin_taker_fees(),
             coin_maker_fees(),
             GENESIS_CANCEL_RETENTION_BPS,
+            GENESIS_COIN_PRICE_SIG_FIGS,
             cap,
             ctx,
         );
@@ -442,6 +479,7 @@ module triex::fee_policy {
             multicoin_taker_fees(),
             multicoin_maker_fees(),
             GENESIS_CANCEL_RETENTION_BPS,
+            GENESIS_MULTICOIN_PRICE_SIG_FIGS,
             cap,
             ctx,
         );
@@ -558,6 +596,8 @@ module triex::fee_policy {
     /// Create a pricing class denominated in `QuoteAsset`, effective immediately —
     /// a new class has no traders to surprise. Takes columns rather than tier
     /// structs because entry functions cannot accept Move structs as arguments.
+    /// `price_sig_figs` is the price precision its pools hold limit orders to;
+    /// `constants::max_price_sig_figs()` restricts nothing.
     public fun create_class<QuoteAsset>(
         self: &mut FeePolicy,
         class_id: u16,
@@ -565,6 +605,7 @@ module triex::fee_policy {
         taker_fees: vector<u64>,
         maker_fees: vector<u64>,
         cancel_retention_bps: u64,
+        price_sig_figs: u8,
         _cap: &TriexAdminCap,
         ctx: &TxContext,
     ) {
@@ -572,6 +613,7 @@ module triex::fee_policy {
         assert!(!self.classes.contains(class_id), EClassAlreadyExists);
         let schedule = validated_schedule(min_turnovers, taker_fees, maker_fees);
         assert!(cancel_retention_bps <= MAX_CANCEL_RETENTION_BPS, EInvalidCancelRetention);
+        assert_valid_price_sig_figs(price_sig_figs);
 
         let quote = type_name::with_defining_ids<QuoteAsset>();
         self
@@ -585,6 +627,8 @@ module triex::fee_policy {
                     effective_epoch: ctx.epoch(),
                     cancel_retention_bps,
                     next_cancel_retention_bps: cancel_retention_bps,
+                    price_sig_figs,
+                    next_price_sig_figs: price_sig_figs,
                 },
             );
 
@@ -595,12 +639,19 @@ module triex::fee_policy {
             effective_epoch: ctx.epoch(),
             cancel_retention_bps,
         });
+        event::emit(ClassPriceSigFigsUpdated {
+            class_id,
+            quote,
+            price_sig_figs,
+            effective_epoch: ctx.epoch(),
+        });
     }
 
     /// Re-price an existing class, staged for the next epoch: the ladder and the
     /// cancel retention move together, and neither touches an order placed before
     /// `effective_epoch`. One transaction re-prices every pool of the class; no
-    /// per-pool fan-out exists.
+    /// per-pool fan-out exists. The class's price precision is left as it is,
+    /// pending change included: see `update_class_price_sig_figs`.
     public fun update_class(
         self: &mut FeePolicy,
         class_id: u16,
@@ -617,16 +668,9 @@ module triex::fee_policy {
         assert!(cancel_retention_bps <= MAX_CANCEL_RETENTION_BPS, EInvalidCancelRetention);
 
         let class = self.classes.borrow_mut(class_id);
-        // A pending `next` that has already come due is the running schedule;
-        // promote it before overwriting, so the stage below replaces the future,
-        // never the present.
-        if (ctx.epoch() >= class.effective_epoch) {
-            class.current = class.next;
-            class.cancel_retention_bps = class.next_cancel_retention_bps;
-        };
+        class.restage(ctx.epoch());
         class.next = schedule;
         class.next_cancel_retention_bps = cancel_retention_bps;
-        class.effective_epoch = ctx.epoch() + 1;
 
         event::emit(FeeClassUpdated {
             class_id,
@@ -634,6 +678,42 @@ module triex::fee_policy {
             schedule,
             effective_epoch: class.effective_epoch,
             cancel_retention_bps,
+        });
+    }
+
+    /// Change the price precision of an existing class, staged for the next
+    /// epoch. From then on a limit order that can rest, on any pool of the class,
+    /// may carry at most `price_sig_figs` significant figures in its price;
+    /// `constants::max_price_sig_figs()` lifts the restriction. One transaction
+    /// covers every pool of the class. Orders that never rest (IOC, FOK, market)
+    /// are not held to it: see `order_info::validate_inputs`.
+    ///
+    /// Only new orders are checked. An order resting at a price the new
+    /// precision would refuse stays on the book, and fills, expires and cancels
+    /// as before.
+    ///
+    /// The class's ladder and cancel retention are left as they are, pending
+    /// change included.
+    public fun update_class_price_sig_figs(
+        self: &mut FeePolicy,
+        class_id: u16,
+        price_sig_figs: u8,
+        _cap: &TriexAdminCap,
+        ctx: &TxContext,
+    ) {
+        self.assert_version_enabled();
+        assert!(self.classes.contains(class_id), EClassDoesNotExist);
+        assert_valid_price_sig_figs(price_sig_figs);
+
+        let class = self.classes.borrow_mut(class_id);
+        class.restage(ctx.epoch());
+        class.next_price_sig_figs = price_sig_figs;
+
+        event::emit(ClassPriceSigFigsUpdated {
+            class_id,
+            quote: class.quote,
+            price_sig_figs,
+            effective_epoch: class.effective_epoch,
         });
     }
 
@@ -724,6 +804,15 @@ module triex::fee_policy {
         }
     }
 
+    /// The price precision a limit order placed under `class_id` in `epoch` is
+    /// held to. Staged like the ladder, so asking for the epoch after a pending
+    /// `update_class_price_sig_figs` takes effect shows what is coming.
+    public fun price_sig_figs(self: &FeePolicy, class_id: u16, epoch: u64): u8 {
+        assert!(self.classes.contains(class_id), EClassDoesNotExist);
+        let class = &self.classes[class_id];
+        if (epoch >= class.effective_epoch) class.next_price_sig_figs else class.price_sig_figs
+    }
+
     /// The class staged for `pool_id` and the first epoch it can be applied in.
     /// When nothing is staged this is `current` and epoch 0 — mirroring
     /// `next_schedule`, which reports the active ladder when nothing is pending —
@@ -756,27 +845,29 @@ module triex::fee_policy {
         schedule.resolve(turnover)
     }
 
-    /// Same resolution as `resolve`, plus the class's cancel retention rate, out
-    /// of a single class-table borrow. Order placement needs both in the same
-    /// breath; resolving them separately would borrow the same class twice.
-    public(package) fun resolve_with_retention(
+    /// Everything order placement reads from its class, out of a single
+    /// class-table borrow: the same resolution as `resolve`, plus the class's
+    /// cancel retention rate and its price precision. Resolving them separately
+    /// would borrow the same class three times.
+    public(package) fun resolve_for_placement(
         self: &FeePolicy,
         class_id: u16,
         turnover: u128,
         epoch: u64,
-    ): (u64, u64, u64, u64) {
+    ): (u64, u64, u64, u64, u8) {
         assert!(self.classes.contains(class_id), EClassDoesNotExist);
         let class = &self.classes[class_id];
-        // One comparison decides both, so an order can never be priced off the
-        // new ladder and the old retention, or the reverse.
-        let (schedule, cancel_retention_bps) = if (epoch >= class.effective_epoch) {
-            (&class.next, class.next_cancel_retention_bps)
+        // One comparison decides all three, so an order can never be priced off
+        // the new ladder and the old retention, or held to a precision from the
+        // other side of the boundary.
+        let (schedule, cancel_retention_bps, price_sig_figs) = if (epoch >= class.effective_epoch) {
+            (&class.next, class.next_cancel_retention_bps, class.next_price_sig_figs)
         } else {
-            (&class.current, class.cancel_retention_bps)
+            (&class.current, class.cancel_retention_bps, class.price_sig_figs)
         };
         let (tier, taker_fee, maker_fee) = schedule.resolve(turnover);
 
-        (tier, taker_fee, maker_fee, cancel_retention_bps)
+        (tier, taker_fee, maker_fee, cancel_retention_bps, price_sig_figs)
     }
 
     /// The gate every path that takes on new exposure passes through: order
@@ -878,6 +969,36 @@ module triex::fee_policy {
     }
 
     // === Private Functions ===
+    /// Open the class's staging slot for a change that takes effect next epoch.
+    ///
+    /// The ladder, the cancel retention and the price precision each have a
+    /// `next`, and share one `effective_epoch`. A `next` that has already come
+    /// due is the running value, so it is promoted first: the caller then
+    /// overwrites the future, never the present. A change staged earlier in this
+    /// same epoch is not due and is left pending, on the same boundary the clock
+    /// is about to be set to, so staging one value never delays or drops another.
+    fun restage(class: &mut ClassSchedule, epoch: u64) {
+        if (epoch >= class.effective_epoch) {
+            class.current = class.next;
+            class.cancel_retention_bps = class.next_cancel_retention_bps;
+            class.price_sig_figs = class.next_price_sig_figs;
+        };
+        class.effective_epoch = epoch + 1;
+    }
+
+    /// No coarser than `constants::min_price_sig_figs()`, and no more figures
+    /// than a price can have. The lower bound keeps a mistyped or hostile value
+    /// behaving like a price grid, as the rate caps do for a fee: see the
+    /// constant. The upper bound is also what keeps `math::fits_sig_figs` in
+    /// range: it looks up ten to this power, and `10^20` does not fit a `u64`.
+    fun assert_valid_price_sig_figs(price_sig_figs: u8) {
+        assert!(
+            price_sig_figs >= constants::min_price_sig_figs() &&
+            price_sig_figs <= constants::max_price_sig_figs(),
+            EInvalidPriceSigFigs,
+        );
+    }
+
     fun validated_schedule(
         min_turnovers: vector<u128>,
         taker_fees: vector<u64>,
@@ -964,6 +1085,12 @@ module triex::fee_policy {
     #[test_only]
     public fun share_payouts_for_testing(self: OperatorPayouts) {
         transfer::share_object(self)
+    }
+
+    #[test_only]
+    /// (class, precision, epoch it takes effect).
+    public fun class_price_sig_figs_updated_parts(self: &ClassPriceSigFigsUpdated): (u16, u8, u64) {
+        (self.class_id, self.price_sig_figs, self.effective_epoch)
     }
 
     #[test_only]

@@ -31,7 +31,7 @@ module triex::book_expire_orders_tests {
             0,
             1,
         );
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()

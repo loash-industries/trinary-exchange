@@ -4,6 +4,7 @@ module triex::fee_policy_coverage_tests {
     use std::{type_name, unit_test::{assert_eq, destroy}};
     use sui::test_scenario::{Scenario, begin, end};
     use triex::{
+        constants,
         fee_policy::{Self, FeePolicy},
         registry::{Self, TriexAdminCap},
         trading_account_tests::{USDC, USDT}
@@ -40,6 +41,7 @@ module triex::fee_policy_coverage_tests {
             vector[taker],
             vector[MAKER],
             retention,
+            constants::max_price_sig_figs(),
             cap,
             test.ctx(),
         );
@@ -158,10 +160,10 @@ module triex::fee_policy_coverage_tests {
 
     #[test]
     #[expected_failure(abort_code = fee_policy::EClassDoesNotExist)]
-    fun resolving_with_retention_a_missing_class_aborts() {
+    fun resolving_for_placement_a_missing_class_aborts() {
         let mut test = begin(OWNER);
         let (policy, _cap) = new_policy(&mut test);
-        policy.resolve_with_retention(MISSING, 0, 0);
+        policy.resolve_for_placement(MISSING, 0, 0);
         abort 0
     }
 
@@ -245,13 +247,13 @@ module triex::fee_policy_coverage_tests {
             test.ctx(),
         );
 
-        let (tier, taker, maker, retention) = policy.resolve_with_retention(CLASS_A, 0, 0);
+        let (tier, taker, maker, retention, _) = policy.resolve_for_placement(CLASS_A, 0, 0);
         assert_eq!(tier, 0);
         assert_eq!(taker, TAKER);
         assert_eq!(maker, MAKER);
         assert_eq!(retention, RETENTION);
 
-        let (_, taker, _, retention) = policy.resolve_with_retention(CLASS_A, 0, 1);
+        let (_, taker, _, retention, _) = policy.resolve_for_placement(CLASS_A, 0, 1);
         assert_eq!(taker, 2 * TAKER);
         assert_eq!(retention, 3_000);
         let (_, taker, _) = policy.resolve(CLASS_A, 0, 1);

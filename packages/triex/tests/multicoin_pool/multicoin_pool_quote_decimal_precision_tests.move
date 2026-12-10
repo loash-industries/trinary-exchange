@@ -133,6 +133,7 @@ module triex::multicoin_pool_quote_decimal_precision_tests {
             vector[pool_test_utils::default_taker_fee_multicoin()],
             vector[pool_test_utils::default_maker_fee_multicoin()],
             pool_test_utils::default_cancel_retention_bps(),
+            constants::max_price_sig_figs(),
             &admin_cap,
             test.ctx(),
         );
