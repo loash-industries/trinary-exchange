@@ -24,7 +24,7 @@ PACKAGES_DIR="$(cd "$PKG_DIR/.." && pwd)"
 
 # The benchmarks live outside `tests/` to keep them out of the default test
 # build, which is close to the Move VM's per-package arena limit. Measure in a
-# scratch copy of `packages/` (so the local `token` dependency still resolves)
+# scratch copy of `packages/` (so local sibling dependencies still resolve)
 # with the benchmarks dropped into its `tests/`.
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
