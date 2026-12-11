@@ -3,6 +3,15 @@ module triex::math {
     const FLOAT_SCALING: u64 = 1_000_000_000;
     const FLOAT_SCALING_U128: u128 = 1_000_000_000;
     const MAX_U64: u128 = 0xFFFFFFFFFFFFFFFF;
+    /// `10^0` to `10^19`, every power of ten a `u64` holds. `fits_sig_figs` runs
+    /// on every limit order, and reading the power here is several times cheaper
+    /// than computing it.
+    const POW10: vector<u64> = vector[
+        1, 10, 100, 1_000, 10_000, 100_000, 1_000_000, 10_000_000, 100_000_000, 1_000_000_000,
+        10_000_000_000, 100_000_000_000, 1_000_000_000_000, 10_000_000_000_000, 100_000_000_000_000,
+        1_000_000_000_000_000, 10_000_000_000_000_000, 100_000_000_000_000_000,
+        1_000_000_000_000_000_000, 10_000_000_000_000_000_000,
+    ];
 
     /// Error codes
     const EInvalidPrecision: u64 = 0;
@@ -22,6 +31,25 @@ module triex::math {
             assert!(result <= MAX_U64, EOverflow);
             result as u64
         }
+    }
+
+    /// Whether `qty_to_quote` can represent `base_qty` at `price`: true exactly
+    /// when that call returns, false exactly when it aborts with `EOverflow`.
+    ///
+    /// `qty_to_quote` asserts that its result fits in a `u64`, which is right for
+    /// a conversion and the wrong shape for a check. A caller that wants to
+    /// *reject* an unrepresentable order has to ask the question without
+    /// aborting, so it can answer with an error of its own. The intermediate is at
+    /// most (2^64-1)^2 < 2^128, so this is total over the whole `u64` domain.
+    public fun qty_to_quote_fits(base_qty: u64, price: u64, price_scaling: u64): bool {
+        let product = (base_qty as u128) * (price as u128);
+        let quote = if (price_scaling == FLOAT_SCALING) {
+            product / FLOAT_SCALING_U128
+        } else {
+            product
+        };
+
+        quote <= MAX_U64
     }
 
     /// Convert a raw quote quantity to a base quantity using pool-specific price scaling.
@@ -93,6 +121,29 @@ module triex::math {
         } else {
             1
         }
+    }
+
+    /// Whether `value` can be written with at most `sig_figs` significant decimal
+    /// digits: every digit after its first `sig_figs` is zero.
+    ///
+    /// This is a tick that scales with the value. A number of `d` digits is held
+    /// to steps of `10^(d - sig_figs)`, so the step is always between
+    /// `10^-sig_figs` and `10^-(sig_figs - 1)` of the value itself, whatever its
+    /// magnitude. A value with no more than `sig_figs` digits always fits: its
+    /// smallest step is the raw unit, and nothing is finer than that.
+    ///
+    /// `sig_figs` must be at most 19, and anything above aborts: `10^20` does not
+    /// fit a `u64`, and 19 is already every digit a value below `10^19` can have.
+    public fun fits_sig_figs(value: u64, sig_figs: u8): bool {
+        let powers = POW10;
+        let bound = powers[sig_figs as u64];
+        let mut rest = value;
+        while (rest >= bound) {
+            if (rest % 10 != 0) return false;
+            rest = rest / 10;
+        };
+
+        true
     }
 
     /// Multiply two floating numbers.
@@ -215,6 +266,56 @@ module triex::math {
 
         // Nothing in, nothing out.
         assert!(quote_to_qty_capped(0, 1, FLOAT_SCALING, uncapped) == 0, 9);
+    }
+
+    #[test]
+    /// `fits_sig_figs` draws a grid that scales with the value, admits anything
+    /// shorter than the precision, and is total over the whole `u64` domain.
+    fun test_fits_sig_figs() {
+        // Four figures: steps of 1 up to 9,999, of 10 up to 99,990, and so on.
+        assert!(fits_sig_figs(0, 4));
+        assert!(fits_sig_figs(1, 4));
+        assert!(fits_sig_figs(9_999, 4));
+        assert!(fits_sig_figs(10_000, 4));
+        assert!(!fits_sig_figs(10_001, 4));
+        assert!(fits_sig_figs(10_010, 4));
+        assert!(!fits_sig_figs(12_345, 4));
+        assert!(fits_sig_figs(12_340, 4));
+        assert!(fits_sig_figs(1_234_000, 4));
+        assert!(!fits_sig_figs(1_234_500, 4));
+        assert!(!fits_sig_figs(1_234_001, 4));
+
+        // One figure: a single digit followed by zeros.
+        assert!(fits_sig_figs(9, 1));
+        assert!(fits_sig_figs(10, 1));
+        assert!(!fits_sig_figs(11, 1));
+        assert!(fits_sig_figs(7_000_000, 1));
+        assert!(!fits_sig_figs(7_100_000, 1));
+
+        // Nineteen admits every value below 10^19, which is every valid price:
+        // `MAX_PRICE` is 9,223,372,036,854,775,807.
+        let max_price = ((1u128 << 63) - 1) as u64;
+        assert!(fits_sig_figs(max_price, 19));
+        assert!(!fits_sig_figs(max_price, 18));
+
+        // The table behind it is ten to the power of its index, all the way up.
+        let powers = POW10;
+        assert!(powers.length() == 20);
+        let mut power = 1;
+        let mut exponent = 0;
+        while (exponent < powers.length()) {
+            assert!(powers[exponent] == power);
+            assert!(fits_sig_figs(power, 1));
+            exponent = exponent + 1;
+            if (exponent < powers.length()) power = power * 10;
+        };
+
+        // Twenty-digit values, past any price, still get an answer and no abort.
+        let max_u64 = MAX_U64 as u64;
+        assert!(!fits_sig_figs(max_u64, 19));
+        assert!(!fits_sig_figs(max_u64, 1));
+        assert!(fits_sig_figs(10_000_000_000_000_000_000, 1));
+        assert!(fits_sig_figs(10_000_000_000_000_000_000, 19));
     }
 
     #[test]

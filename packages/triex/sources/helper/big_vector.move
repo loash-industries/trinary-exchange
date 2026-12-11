@@ -316,6 +316,23 @@ module triex::big_vector {
         (SliceRef { ix }, off)
     }
 
+    /// Like `slice_around`, but returns `(NO_SLICE, 0)` instead of
+    /// aborting when `key` is not in `self`. The lookup only reads, so
+    /// probing a key that turns out to need no change dirties nothing.
+    public(package) fun slice_find<E: store>(self: &BigVector<E>, key: u128): (SliceRef, u64) {
+        if (self.root_id == NO_SLICE) {
+            return (SliceRef { ix: NO_SLICE }, 0)
+        };
+
+        let (ix, leaf, off) = self.find_leaf(key);
+
+        if (off >= leaf.keys.length() || key != leaf.keys[off]) {
+            (SliceRef { ix: NO_SLICE }, 0)
+        } else {
+            (SliceRef { ix }, off)
+        }
+    }
+
     /// Find the slice that contains the key-value pair corresponding
     /// to the next key in `self` at or after `key`. Returns the
     /// reference to the slice and the local offset within the slice

@@ -20,7 +20,7 @@ module triex::integration_hub_revenue_share_tests {
     use token::cred::CRED;
     use triex::{
         constants,
-        fee_policy::FeePolicy,
+        fee_policy::{Self, FeePolicy, OperatorPayouts},
         integration_multicoin_test_utils as mc_utils,
         multicoin_pool::MultiCoinPool,
         multicoin_vault::OperatorShareClaimed,
@@ -49,10 +49,6 @@ module triex::integration_hub_revenue_share_tests {
     /// carries, mirrored here because the source constant is private.
     const GENESIS_SHARE_BPS: u64 = 2000;
 
-    /// Stands in for the witness the audited adapter package mints after
-    /// checking the caller's `OwnerCap<StorageUnit>` against the collection.
-    public struct HubAdapterWitness has drop {}
-
     // === Helpers ===
 
     fun funds(): u64 {
@@ -60,22 +56,23 @@ module triex::integration_hub_revenue_share_tests {
     }
 
     /// Register `beneficiary` as `collection_id`'s payout address the way
-    /// production does: the admin registers the adapter type once, and the
-    /// adapter's witness authorizes the write.
+    /// production does: the shared fixture already pinned the stand-in
+    /// adapter (multicoin pricing requires one), the admin re-opens it, and
+    /// the adapter's witness authorizes the write.
     fun pin_beneficiary(collection_id: ID, beneficiary: address, test: &mut Scenario) {
         test.next_tx(OWNER);
-        let mut policy = test.take_shared<FeePolicy>();
+        let mut payouts = test.take_shared<OperatorPayouts>();
         let cap = registry::get_admin_cap_for_testing(test.ctx());
 
-        policy.set_operator_adapter<HubAdapterWitness>(&cap);
-        policy.register_operator_beneficiary_with_witness(
+        payouts.set_operator_adapter<fee_policy::TestAdapter>(&cap);
+        payouts.register_operator_beneficiary_with_witness(
             collection_id,
             beneficiary,
-            HubAdapterWitness {},
+            fee_policy::test_adapter_witness(),
         );
 
         unit_test::destroy(cap);
-        return_shared(policy);
+        return_shared(payouts);
     }
 
     /// A pool, an adapter-registered beneficiary (`OPERATOR` — deployment
@@ -145,7 +142,9 @@ module triex::integration_hub_revenue_share_tests {
         test.next_tx(BOB);
         let mut bob = test.take_shared_by_id<TradingAccount>(bob_ta);
         let gold = test.take_from_sender<multicoin::Balance>();
+        let gate = fee_policy::gate_for_testing(test.ctx());
         bob.deposit_multicoin(gold, test.ctx());
+        unit_test::destroy(gate);
         return_shared(bob);
 
         // The treasury leg of a claim pays a configured address, not the admin
@@ -181,11 +180,11 @@ module triex::integration_hub_revenue_share_tests {
     /// rate but no payout address.
     fun destroy_beneficiary(collection_id: ID, test: &mut Scenario) {
         test.next_tx(OWNER);
-        let mut policy = test.take_shared<FeePolicy>();
+        let mut payouts = test.take_shared<OperatorPayouts>();
         let cap = registry::get_admin_cap_for_testing(test.ctx());
-        policy.destroy_operator_beneficiary(collection_id, &cap);
+        payouts.destroy_operator_beneficiary(collection_id, &cap);
         unit_test::destroy(cap);
-        return_shared(policy);
+        return_shared(payouts);
     }
 
     /// Alice rests a bid. Returns (order_id, taker_fee_paid, maker_fee_escrowed).
@@ -201,7 +200,7 @@ module triex::integration_hub_revenue_share_tests {
         let policy = test.take_shared<FeePolicy>();
         let clock = test.take_shared<Clock>();
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let proof = ta.generate_proof_as_owner(&policy, test.ctx());
 
         let order = pool.place_limit_order(
             &policy,
@@ -234,7 +233,7 @@ module triex::integration_hub_revenue_share_tests {
         let policy = test.take_shared<FeePolicy>();
         let clock = test.take_shared<Clock>();
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let proof = ta.generate_proof_as_owner(&policy, test.ctx());
 
         pool.place_limit_order(
             &policy,
@@ -262,7 +261,7 @@ module triex::integration_hub_revenue_share_tests {
         let policy = test.take_shared<FeePolicy>();
         let clock = test.take_shared<Clock>();
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let proof = ta.generate_proof_as_owner(&policy, test.ctx());
         pool.cancel_order(&policy, &mut ta, &proof, order_id, &clock, test.ctx());
         return_shared(ta);
         return_shared(clock);
@@ -277,7 +276,7 @@ module triex::integration_hub_revenue_share_tests {
         let policy = test.take_shared<FeePolicy>();
         let clock = test.take_shared<Clock>();
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let proof = ta.generate_proof_as_owner(&policy, test.ctx());
         pool.cancel_all_orders(&policy, &mut ta, &proof, &clock, test.ctx());
         return_shared(ta);
         return_shared(clock);
@@ -292,7 +291,7 @@ module triex::integration_hub_revenue_share_tests {
         let policy = test.take_shared<FeePolicy>();
         let clock = test.take_shared<Clock>();
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let proof = ta.generate_proof_as_owner(&policy, test.ctx());
         pool.cancel_orders(&policy, &mut ta, &proof, order_ids, &clock, test.ctx());
         return_shared(ta);
         return_shared(clock);
@@ -395,7 +394,9 @@ module triex::integration_hub_revenue_share_tests {
         test.next_tx(trader);
         let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
         let mut ta = test.take_shared_by_id<TradingAccount>(ta_id);
-        let proof = ta.generate_proof_as_owner(test.ctx());
+        let gate = fee_policy::gate_for_testing(test.ctx());
+        let proof = ta.generate_proof_as_owner(&gate, test.ctx());
+        unit_test::destroy(gate);
         pool.withdraw_settled_amounts(&mut ta, &proof, test.ctx());
         return_shared(ta);
         return_shared(pool);
@@ -505,12 +506,12 @@ module triex::integration_hub_revenue_share_tests {
         test.next_tx(BOB); // any caller
         {
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
-            let policy = test.take_shared<FeePolicy>();
+            let payouts = test.take_shared<OperatorPayouts>();
             let triex_reg = test.take_shared_by_id<Registry>(registry_id);
             let clock = test.take_shared<Clock>();
 
             let (hub_paid, treasury_paid) = pool.claim_operator_share(
-                &policy,
+                &payouts,
                 &triex_reg,
                 &clock,
                 test.ctx(),
@@ -525,7 +526,7 @@ module triex::integration_hub_revenue_share_tests {
 
             return_shared(clock);
             return_shared(triex_reg);
-            return_shared(policy);
+            return_shared(payouts);
             return_shared(pool);
         };
         assert_no_payout_coins(&mut test);
@@ -551,7 +552,7 @@ module triex::integration_hub_revenue_share_tests {
         test.next_tx(OWNER);
         {
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
-            let policy = test.take_shared<FeePolicy>();
+            let payouts = test.take_shared<OperatorPayouts>();
             let clock = test.take_shared<Clock>();
             let cap = registry::get_admin_cap_for_testing(test.ctx());
 
@@ -559,7 +560,7 @@ module triex::integration_hub_revenue_share_tests {
             let remainder = pool.withdrawable_pool_fees();
             assert!(share > 0);
 
-            let swept = pool.withdraw_pool_fees(&policy, &cap, remainder, &clock, test.ctx());
+            let swept = pool.withdraw_pool_fees(&payouts, &cap, remainder, &clock, test.ctx());
             assert!(swept.value() == remainder);
             assert!(pool.operator_owed() == 0);
             assert!(pool.quote_fee_reserve_balance() == 0);
@@ -570,7 +571,7 @@ module triex::integration_hub_revenue_share_tests {
             unit_test::destroy(swept);
             unit_test::destroy(cap);
             return_shared(clock);
-            return_shared(policy);
+            return_shared(payouts);
             return_shared(pool);
         };
         assert!(!test_scenario::has_most_recent_for_address<Coin<USDC>>(OPERATOR));
@@ -689,13 +690,13 @@ module triex::integration_hub_revenue_share_tests {
         test.next_tx(OWNER);
         {
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
-            let policy = test.take_shared<FeePolicy>();
+            let payouts = test.take_shared<OperatorPayouts>();
             let triex_reg = test.take_shared<Registry>();
             let clock = test.take_shared<Clock>();
 
-            assert!(policy.operator_beneficiary(collection_id).is_none());
+            assert!(payouts.operator_beneficiary(collection_id).is_none());
             let (hub_paid, treasury_paid) = pool.claim_operator_share(
-                &policy,
+                &payouts,
                 &triex_reg,
                 &clock,
                 test.ctx(),
@@ -708,7 +709,7 @@ module triex::integration_hub_revenue_share_tests {
 
             return_shared(clock);
             return_shared(triex_reg);
-            return_shared(policy);
+            return_shared(payouts);
             return_shared(pool);
         };
 
@@ -736,15 +737,15 @@ module triex::integration_hub_revenue_share_tests {
 
         test.next_tx(OWNER);
         let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
-        let policy = test.take_shared<FeePolicy>();
+        let payouts = test.take_shared<OperatorPayouts>();
         let triex_reg = test.take_shared<Registry>();
         let clock = test.take_shared<Clock>();
 
-        pool.claim_operator_share(&policy, &triex_reg, &clock, test.ctx());
+        pool.claim_operator_share(&payouts, &triex_reg, &clock, test.ctx());
 
         return_shared(clock);
         return_shared(triex_reg);
-        return_shared(policy);
+        return_shared(payouts);
         return_shared(pool);
         unit_test::destroy(collection_cap);
         end(test);
@@ -905,9 +906,9 @@ module triex::integration_hub_revenue_share_tests {
         mc_utils::setup_multicoin_pool(ALICE, registry_id, collection_id, ASSET_GOLD, &mut test);
         test.next_tx(OWNER);
         {
-            let policy = test.take_shared<FeePolicy>();
-            assert!(policy.operator_beneficiary(collection_id).is_none());
-            return_shared(policy);
+            let payouts = test.take_shared<OperatorPayouts>();
+            assert!(payouts.operator_beneficiary(collection_id).is_none());
+            return_shared(payouts);
         };
 
         // The adapter-witnessed registration is what pins, and first write
@@ -919,9 +920,9 @@ module triex::integration_hub_revenue_share_tests {
         pin_beneficiary(collection_id, ALICE, &mut test);
         test.next_tx(OWNER);
         {
-            let policy = test.take_shared<FeePolicy>();
-            assert!(policy.operator_beneficiary(collection_id) == option::some(OPERATOR));
-            return_shared(policy);
+            let payouts = test.take_shared<OperatorPayouts>();
+            assert!(payouts.operator_beneficiary(collection_id) == option::some(OPERATOR));
+            return_shared(payouts);
         };
 
         unit_test::destroy(collection_cap);
@@ -1022,11 +1023,11 @@ module triex::integration_hub_revenue_share_tests {
         let (hub_paid, treasury_paid) = {
             test.next_tx(BOB); // any caller
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
-            let policy = test.take_shared<FeePolicy>();
+            let payouts = test.take_shared<OperatorPayouts>();
             let triex_reg = test.take_shared_by_id<Registry>(registry_id);
             let clock = test.take_shared<Clock>();
             let (hub_paid, treasury_paid) = pool.claim_operator_share(
-                &policy,
+                &payouts,
                 &triex_reg,
                 &clock,
                 test.ctx(),
@@ -1036,7 +1037,7 @@ module triex::integration_hub_revenue_share_tests {
             assert_payout_events(pool_id, collection_id, hub_paid, treasury_paid);
             return_shared(clock);
             return_shared(triex_reg);
-            return_shared(policy);
+            return_shared(payouts);
             return_shared(pool);
             (hub_paid, treasury_paid)
         };

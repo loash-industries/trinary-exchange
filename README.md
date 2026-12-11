@@ -2,19 +2,19 @@
 
 Sui Move smart contracts for **Trinary Exchange** — a decentralized central limit order
 book (CLOB) exchange built on [Sui](https://sui.io). This repository contains the
-on-chain Move packages that power the exchange and CRED, its native fee currency.
+on-chain Move packages that power the exchange. CRED, its native fee currency, lives in
+[`loash-industries/cred`](https://github.com/loash-industries/cred).
 
 ## Packages
 
 | Package | Path | Description |
 | --- | --- | --- |
 | `triex` | [`packages/triex/`](packages/triex/) | The core exchange: order book, matching engine, pools (Book / State / Vault), trading account, multi-coin pool, and admin controls. |
-| `token` | [`packages/token/`](packages/token/) | The `CRED` token (`cred.move`) — a neutral trading currency used to pay trading fees. It is not a governance token and confers no voting or staking rights. |
+| `triex_hub_operator_adapter` | [`packages/triex_hub_operator_adapter/`](packages/triex_hub_operator_adapter/) | The operator adapter `triex::fee_policy` pins, binding a multicoin collection's hub-share payout to its storage unit's owner. |
 
-`triex` depends on `token` via a local path (`token = { local = "../token" }`),
-so the two packages must remain siblings in this repo. It also pulls in the external
-[`multicoin`](https://github.com/Algorithmic-Warfare/multicoin) package as a git
-dependency.
+`triex` depends on the `token` package (the `CRED` coin) from [`loash-industries/cred`](https://github.com/loash-industries/cred)
+as a git dependency pinned to a commit, and on the external
+[`multicoin`](https://github.com/Algorithmic-Warfare/multicoin) package the same way.
 
 ## Architecture
 
@@ -46,9 +46,10 @@ Each package is a standard Sui Move package. From a package directory:
 # Build
 sui move build
 
-# Run the Move unit tests (triex)
+# Run the Move unit tests (triex). The test build is larger than the Move VM's
+# default 10 MB package limit, so the limit has to be raised.
 cd packages/triex
-sui move test
+sui move test --package-size 16
 
 # Format Move sources
 sui move format
@@ -62,8 +63,7 @@ metering limits.
 ## Environments
 
 Published package addresses per environment are declared in each package's `Move.toml`
-under `[environments]` (e.g. `testnet_utopia`, `testnet_stillness`, `testnet_wip`,
-`localnet`) and recorded in the accompanying `Published.toml` files. All current
+under `[environments]` (e.g. `testnet_stillness`, `localnet`) and recorded in the accompanying `Published.toml` files. All current
 deployments are on Sui testnet.
 
 ## Repository layout
@@ -72,9 +72,6 @@ deployments are on Sui testnet.
 trinary-exchange/
 ├── CAPABILITIES.md       # Trust model & admin capability reference
 └── packages/
-    ├── token/            # CRED token package
-    │   ├── Move.toml
-    │   └── sources/cred.move
     └── triex/        # Core CLOB exchange package
         ├── Move.toml
         ├── sources/          # book, state, vault, pool, multicoin_pool, registry, ...

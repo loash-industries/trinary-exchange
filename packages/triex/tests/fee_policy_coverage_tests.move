@@ -4,6 +4,7 @@ module triex::fee_policy_coverage_tests {
     use std::{type_name, unit_test::{assert_eq, destroy}};
     use sui::test_scenario::{Scenario, begin, end};
     use triex::{
+        constants,
         fee_policy::{Self, FeePolicy},
         registry::{Self, TriexAdminCap},
         trading_account_tests::{USDC, USDT}
@@ -40,6 +41,7 @@ module triex::fee_policy_coverage_tests {
             vector[taker],
             vector[MAKER],
             retention,
+            constants::max_price_sig_figs(),
             cap,
             test.ctx(),
         );
@@ -69,7 +71,7 @@ module triex::fee_policy_coverage_tests {
         let mut test = begin(OWNER);
         let (mut policy, cap) = new_policy(&mut test);
         add_class<USDC>(&mut policy, CLASS_A, TAKER, 10_000, &cap, &mut test);
-        assert_eq!(policy.cancel_retention_bps(CLASS_A), 10_000);
+        assert_eq!(policy.cancel_retention_bps(CLASS_A, test.ctx().epoch()), 10_000);
         assert_eq!(policy.class_quote(CLASS_A), type_name::with_defining_ids<USDC>());
         destroy(cap);
         destroy(policy);
@@ -143,7 +145,7 @@ module triex::fee_policy_coverage_tests {
     fun cancel_retention_of_a_missing_class_aborts() {
         let mut test = begin(OWNER);
         let (policy, _cap) = new_policy(&mut test);
-        policy.cancel_retention_bps(MISSING);
+        policy.cancel_retention_bps(MISSING, 0);
         abort 0
     }
 
@@ -158,10 +160,10 @@ module triex::fee_policy_coverage_tests {
 
     #[test]
     #[expected_failure(abort_code = fee_policy::EClassDoesNotExist)]
-    fun resolving_with_retention_a_missing_class_aborts() {
+    fun resolving_for_placement_a_missing_class_aborts() {
         let mut test = begin(OWNER);
         let (policy, _cap) = new_policy(&mut test);
-        policy.resolve_with_retention(MISSING, 0, 0);
+        policy.resolve_for_placement(MISSING, 0, 0);
         abort 0
     }
 
@@ -207,6 +209,7 @@ module triex::fee_policy_coverage_tests {
     fun defaults_can_be_repointed() {
         let mut test = begin(OWNER);
         let (mut policy, cap) = new_policy(&mut test);
+        let payouts = fee_policy::create_pinned_payouts_for_testing(&cap, test.ctx());
         let usdc = type_name::with_defining_ids<USDC>();
         add_class<USDC>(&mut policy, CLASS_A, TAKER, RETENTION, &cap, &mut test);
         add_class<USDC>(&mut policy, CLASS_B, TAKER, RETENTION, &cap, &mut test);
@@ -215,9 +218,11 @@ module triex::fee_policy_coverage_tests {
         policy.set_default_class<USDC>(CLASS_B, &cap);
         assert_eq!(policy.default_class(usdc), CLASS_B);
 
-        policy.set_multicoin_default_class<USDC>(CLASS_B, &cap);
-        policy.set_multicoin_default_class<USDC>(CLASS_A, &cap);
+        policy.set_multicoin_default_class<USDC>(&payouts, CLASS_B, &cap);
+        policy.set_multicoin_default_class<USDC>(&payouts, CLASS_A, &cap);
         assert_eq!(policy.multicoin_default_class(usdc), CLASS_A);
+
+        destroy(payouts);
 
         destroy(cap);
         destroy(policy);
@@ -225,7 +230,9 @@ module triex::fee_policy_coverage_tests {
     }
 
     #[test]
-    /// A staged update prices from its effective epoch on, and not before.
+    /// A staged update prices from its effective epoch on, and not before — the
+    /// ladder and the cancel retention together. (The retention used to apply
+    /// at once while the ladder waited; `fee_staging_tests` pins the staging.)
     fun resolve_with_retention_selects_by_epoch() {
         let mut test = begin(OWNER);
         let (mut policy, cap) = new_policy(&mut test);
@@ -240,14 +247,15 @@ module triex::fee_policy_coverage_tests {
             test.ctx(),
         );
 
-        let (tier, taker, maker, retention) = policy.resolve_with_retention(CLASS_A, 0, 0);
+        let (tier, taker, maker, retention, _) = policy.resolve_for_placement(CLASS_A, 0, 0);
         assert_eq!(tier, 0);
         assert_eq!(taker, TAKER);
         assert_eq!(maker, MAKER);
-        assert_eq!(retention, 3_000);
+        assert_eq!(retention, RETENTION);
 
-        let (_, taker, _, _) = policy.resolve_with_retention(CLASS_A, 0, 1);
+        let (_, taker, _, retention, _) = policy.resolve_for_placement(CLASS_A, 0, 1);
         assert_eq!(taker, 2 * TAKER);
+        assert_eq!(retention, 3_000);
         let (_, taker, _) = policy.resolve(CLASS_A, 0, 1);
         assert_eq!(taker, 2 * TAKER);
 
@@ -260,17 +268,18 @@ module triex::fee_policy_coverage_tests {
     /// Clearing a registered adapter removes it; clearing again is a no-op.
     fun clearing_a_registered_adapter_revokes_it() {
         let mut test = begin(OWNER);
-        let (mut policy, cap) = new_policy(&mut test);
+        let mut payouts = fee_policy::create_payouts_for_testing(test.ctx());
+        let cap = registry::get_admin_cap_for_testing(test.ctx());
 
-        policy.set_operator_adapter<Adapter>(&cap);
-        assert!(policy.operator_adapter().is_some());
-        policy.clear_operator_adapter(&cap);
-        assert_eq!(policy.operator_adapter(), option::none());
-        policy.clear_operator_adapter(&cap);
-        assert_eq!(policy.operator_adapter(), option::none());
+        payouts.pin_operator_adapter_for_testing<Adapter>(&cap, test.ctx());
+        assert!(payouts.operator_adapter().is_some());
+        payouts.clear_operator_adapter(&cap);
+        assert_eq!(payouts.operator_adapter(), option::none());
+        payouts.clear_operator_adapter(&cap);
+        assert_eq!(payouts.operator_adapter(), option::none());
 
         destroy(cap);
-        destroy(policy);
+        destroy(payouts);
         end(test);
     }
 }

@@ -34,6 +34,7 @@ module triex::book {
     use triex::{
         big_vector::{Self, BigVector, SliceRef, slice_borrow, slice_borrow_mut},
         constants,
+        fill::Fill,
         math,
         order::Order,
         order_info::OrderInfo,
@@ -323,8 +324,15 @@ module triex::book {
     /// Creates a new order.
     /// Order is matched against the book and injected into the book if necessary.
     /// If order is IOC or fully executed, it will not be injected.
-    public(package) fun create_order(self: &mut Book, order_info: &mut OrderInfo, timestamp: u64) {
-        order_info.validate_inputs(timestamp);
+    /// `price_sig_figs` is the price precision the order is held to; the book
+    /// stores none of its own, see `order_info::validate_inputs`.
+    public(package) fun create_order(
+        self: &mut Book,
+        order_info: &mut OrderInfo,
+        price_sig_figs: u8,
+        timestamp: u64,
+    ) {
+        order_info.validate_inputs(price_sig_figs, timestamp);
         // The id is derived from the order's own price, so it is only well-formed
         // once `validate_inputs` has bounded the price at `MAX_PRICE` — the widest
         // value bits 64..126 of the key can hold.
@@ -336,6 +344,10 @@ module triex::book {
         order_info.set_order_id(order_id);
         self.match_against_book(order_info, timestamp);
         if (order_info.assert_execution()) return;
+        // Everything past this point rests. A maker's whole remainder is converted
+        // to quote whenever a taker reaches it or it expires, so a remainder that
+        // cannot be converted must never get onto the book.
+        order_info.assert_resting_value_fits();
         self.inject_limit_order(order_info);
         order_info.set_order_inserted();
         order_info.emit_order_placed();
@@ -524,6 +536,65 @@ module triex::book {
         order.modify(new_quantity, timestamp, price_scaling);
 
         (cancel_quantity, order)
+    }
+
+    /// Retires every order in `order_ids` that is resting and already expired at
+    /// `timestamp`, the way a match retires an expired maker: `generate_fill` marks
+    /// it expired and records its whole remaining quantity on a `Fill`, and the
+    /// order leaves the book. Settling the returned fills is the caller's job,
+    /// exactly as it is for the fills a match records.
+    ///
+    /// An id that is not on the book, or whose order has not expired, is skipped
+    /// rather than aborting, so two callers sweeping the same orders cannot fail
+    /// each other — and a repeated id is just absent the second time. Expiry is the
+    /// match's own test, `timestamp > expire_timestamp`, so an order is still live
+    /// on its expiry instant.
+    ///
+    /// Each id is located once, and the expiry test reads it through an immutable
+    /// borrow: a live order in the tree must not have its slice written back just
+    /// for having been looked at, and a sweep is mostly live orders.
+    public(package) fun expire_orders(
+        self: &mut Book,
+        order_ids: &vector<u128>,
+        timestamp: u64,
+    ): vector<Fill> {
+        let price_scaling = self.price_scaling;
+        let mut fills = vector[];
+        let mut i = 0;
+        while (i < order_ids.length()) {
+            let order_id = order_ids[i];
+            i = i + 1;
+            let (is_bid, _, _) = utils::decode_order_id(order_id);
+
+            let at = hot_find(if (is_bid) &self.hot_bids else &self.hot_asks, order_id);
+            let mut order = if (at.is_some()) {
+                let ix = at.destroy_some();
+                let hot = if (is_bid) &mut self.hot_bids else &mut self.hot_asks;
+                if (timestamp <= hot.borrow(ix).expire_timestamp()) continue;
+                hot.remove(ix)
+            } else {
+                let side = if (is_bid) &mut self.bids else &mut self.asks;
+                let (ref, off) = side.slice_find(order_id);
+                if (ref.slice_is_null()) continue;
+                if (timestamp <= slice_borrow(side.borrow_slice(ref), off).expire_timestamp()) {
+                    continue
+                };
+                side.remove(order_id)
+            };
+
+            // Generated as against a taker on the opposite side, which is what
+            // makes settlement return the maker's principal in the right asset.
+            let remaining = order.quantity() - order.filled_quantity();
+            fills.push_back(order.generate_fill(
+                timestamp,
+                remaining,
+                !is_bid,
+                false,
+                price_scaling,
+            ));
+        };
+
+        fills
     }
 
     /// #ref:order_query

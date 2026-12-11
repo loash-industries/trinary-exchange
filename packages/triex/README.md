@@ -64,24 +64,55 @@ The public entry points live in `triex::pool` and
   `cancel_order`, `cancel_orders`, `cancel_all_orders`. Limit orders support
   the restrictions `NO_RESTRICTION`, `IMMEDIATE_OR_CANCEL`, `FILL_OR_KILL`,
   and `POST_ONLY`, plus self-matching options (allow, cancel-taker,
-  cancel-maker) and expiry timestamps.
+  cancel-maker) and expiry timestamps. The price of an order that can rest may
+  carry only as many significant figures as the pool's fee class allows — see
+  [Price precision](#price-precision).
 - **Swaps** — `swap_exact_base_for_quote`, `swap_exact_quote_for_base`, and
   `..._with_trading_account` variants for one-shot taker trades without
   maintaining resting orders.
 - **Settlement** — `withdraw_settled_amounts` (and a
   `withdraw_settled_amounts_permissionless` variant) to move settled funds
   from the pool back to a `TradingAccount`.
-- **Queries** — `mid_price`, `get_quantity_out`, `get_level2_range`,
-  `get_level2_ticks_from_mid`, `account_open_orders`, `locked_balance`,
-  `vault_balances`, and paginated order iteration via
+- **Queries** — `price_sig_figs`, `mid_price`, `get_quantity_out`,
+  `get_level2_range`, `get_level2_ticks_from_mid`, `account_open_orders`,
+  `locked_balance`, `vault_balances`, and paginated order iteration via
   `triex::order_query` (`OrderPage`).
+
+### Price precision
+
+A limit price may have at most a set number of significant figures. At four,
+`1_234_000` is a valid price and `1_234_500` is not. The step between two valid
+prices therefore scales with the price: between 0.01% and 0.1% of it at four
+figures, whether the price is 0.05 or 50,000. A price with no more digits than
+the precision is always valid, since nothing is finer than one raw unit.
+
+- **Who sets it.** The admin, per pricing class, on the shared `FeePolicy` the
+  order already reads for its rates. Pools store nothing and creators choose
+  nothing. `fee_policy::bootstrap_quote` starts coin pools at 5 figures and
+  multicoin pools at 4. A class can be set anywhere from `3` to `19`: three
+  figures is steps of 0.1% to 1% of the price, and `19` is every digit a price
+  can have, so it restricts nothing.
+- **Changing it.** `fee_policy::update_class_price_sig_figs` stages a change for
+  the next epoch, for every pool of the class. A single pool gets a precision of
+  its own by being moved to a class that has one.
+- **What is checked.** Every limit order that can rest, when it is placed: the
+  `NO_RESTRICTION` and `POST_ONLY` types, whether or not the order goes on to
+  rest. An over-precise price aborts with `order_info::EOrderPriceTooPrecise`.
+  An order that never rests is exempt: an immediate-or-cancel or fill-or-kill
+  order, a market order, a swap. Its price is only a bound on what it will pay
+  or accept, so a taker can derive it from a slippage tolerance without
+  rounding, and it fills at each maker's price. An order already resting is
+  never checked again, so it outlives a tighter precision.
+- **Reading it.** `price_sig_figs` on either pool, or
+  `fee_policy::price_sig_figs(class_id, epoch)`; ask for the next epoch to see a
+  staged change. Changes are announced with `ClassPriceSigFigsUpdated`.
 
 ### Fees
 
 Pools support two fee modes:
 
-- **CRED fees** — fees denominated in `CRED` (from the sibling
-  [`token`](../token/) package), the protocol's neutral trading currency;
+- **CRED fees** — fees denominated in `CRED` (from the
+  [`token`](https://github.com/loash-industries/cred) package), the protocol's neutral trading currency;
   `burn_cred` burns collected CRED. CRED is not a governance token — it is
   used only to pay fees and confers no voting or staking rights.
 - **Quote fees** — the `..._with_quote_fees` order variants accrue fees in
@@ -93,11 +124,12 @@ Pools support two fee modes:
   spend a fee still backing an open order.
 
 Trade parameters carry separate taker and maker rates (coin pools default to
-taker 2.2% / maker 1.8%; multicoin pools to taker 1.1% / maker 0.9%) and are
-admin-set per epoch
-(`set_next_epoch_fee(taker_fee, maker_fee, cancel_retention_bps)`); each order
-snapshots the maker rate and the retention rate at placement and settles
-against them for its lifetime. Cancelling, modifying down or expiring a
+taker 1.1% / maker 0.9%; multicoin pools to taker 2.2% / maker 1.8%). They are
+admin-set per pricing class on the shared `FeePolicy`, capped at 20%, and a
+change is staged for the next epoch (`fee_policy::update_class`, or
+`stage_pool_fee_class` / `apply_pool_fee_class` to move one pool to another
+class); each order snapshots the maker rate and the retention rate at
+placement and settles against them for its lifetime. Cancelling, modifying down or expiring a
 resting bid refunds `10000 - cancel_retention_bps` of the escrow on the
 released quantity (default 80%) and keeps the rest as revenue, so an
 unexecuted order costs only the retention plus gas. `OrderCanceled`,
@@ -118,9 +150,25 @@ signals congestion.
 ### Versioning
 
 The package uses a versioned inner-object pattern: the registry keeps a set of
-allowed package versions (`enable_version` / `disable_version`,
-`update_pool_allowed_versions`), letting old package versions be disabled
-after upgrades.
+allowed package versions, and the shared `FeePolicy` keeps an identical copy.
+`fee_policy::enable_version` / `disable_version` change both in one call,
+letting old package versions be retired after upgrades. The copy on
+`FeePolicy` is the exchange-wide gate: every `TradingAccount` entry point that
+creates an account, mints a cap or makes a proof takes the policy to read it,
+and so does every order, swap and pool creation, so retiring a version stops
+all of that at once. Deposits and withdrawals take no policy, so neither a
+retired version nor a sender crowding `FeePolicy` can hold funds in an
+account. Each pool also caches the registry's set for its own
+gate, which covers exits as well and reaches a pool when that pool is
+refreshed (`update_pool_allowed_versions`, one call per pool). Packages that
+call Triex keep calling the version they were linked against, so upgrade them
+before retiring the version they use.
+
+The one-transaction emergency stop that traps nobody's funds is
+`fee_policy::halt_trading`: every order already reads the shared `FeePolicy`,
+so a halt stops new orders, swaps and permissionless pool creation on every
+pool at once, while cancels, withdrawals, expired-order cleanup and claims stay
+open.
 
 ## Source layout
 
@@ -142,8 +190,8 @@ sources/
 
 Declared in [`Move.toml`](Move.toml):
 
-- `token` — local sibling package (`../token`) providing the `CRED` coin and
-  its protected treasury.
+- `token` — git dependency on [loash-industries/cred](https://github.com/loash-industries/cred)
+  (`packages/token`), providing the `CRED` coin and its protected treasury.
 - `multicoin` — git dependency on
   [Algorithmic-Warfare/multicoin](https://github.com/Algorithmic-Warfare/multicoin),
   the multi-asset balance standard used for multicoin pool base assets.
@@ -155,14 +203,27 @@ Declared in [`Move.toml`](Move.toml):
 sui move build
 
 # Run the full Move test suite
-sui move test
+sui move test --package-size 16
 ```
+
+`--package-size 16` is required. The test build is larger than the Move VM's
+default 10 MB per-package arena, and without the flag every test fails with
+`PACKAGE_ARENA_LIMIT_REACHED` instead of running.
 
 Tests live under `tests/`, organized to mirror the sources: `pool/`,
 `multicoin_pool/`, `book/`, `state/`, `vault/`, plus `integration/`
 (end-to-end master flows, level-2 queries, trader permissions).
 
 ### Scripts
+
+- [`build_scripts/check-fee-policy-writers.sh`](build_scripts/check-fee-policy-writers.sh)
+  — checks that only the admin can ever take the shared `FeePolicy` `&mut`:
+  every function a transaction can call that does (any `public` or `entry`
+  function) must take `&TriexAdminCap`, and every other package or private one
+  must be reachable only from such functions. Every
+  order reads `FeePolicy`, so a user-reachable write would let any sender
+  serialize all trading (TRIEX-149). Run it after touching `fee_policy` or the
+  hub adapter; it reads the sources, so it needs no build.
 
 - [`build_scripts/verify-bytecode-meter.sh`](build_scripts/verify-bytecode-meter.sh)
   — runs `sui client verify-bytecode-meter` over every compiled module to
@@ -196,10 +257,11 @@ Tests live under `tests/`, organized to mirror the sources: `pool/`,
   with bodies in [`benchmarks/gas_benchmark_bodies.move`](benchmarks/gas_benchmark_bodies.move).
   They are not correctness tests — each just performs a fixed amount of work, and
   is read by subtracting it from one that does strictly more. They sit outside
-  `tests/` because the test build is close to the Move VM's 10 MB per-package
-  arena limit (`PACKAGE_ARENA_LIMIT_REACHED`); the script copies them into a
-  scratch copy of the package and measures there, so `sui move test` never
-  builds them.
+  `tests/` to keep them out of the test build, which is already over the Move
+  VM's default 10 MB per-package arena limit (`PACKAGE_ARENA_LIMIT_REACHED`);
+  the script copies them into a scratch copy of the package, drops the test
+  modules they do not use, and measures there, so `sui move test` never builds
+  them.
 
   They cover the whole order lifecycle: **creating** (`bench_depth_10/40/80`,
   which also give the cost curve against book depth), **matching**

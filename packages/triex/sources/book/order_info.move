@@ -24,6 +24,15 @@ module triex::order_info {
     const EFOKOrderCannotBeFullyFilled: u64 = 6;
     const EMarketOrderCannotBePostOnly: u64 = 7;
     const ESelfMatchingCancelTaker: u64 = 8;
+    /// The quantity about to rest, valued at the order's own price, is more quote
+    /// than a `u64` can hold. Only the remainder left after matching is measured:
+    /// an order that never rests (IOC, FOK, market) is not checked, and a limit
+    /// order whose executed part brings its remainder under the bound still rests.
+    const EOrderValueOverflow: u64 = 9;
+    /// A limit order's price has more significant figures than the pool's fee
+    /// class allows. Only an order that can rest is checked: an order that never
+    /// rests (IOC, FOK, market) may carry any price in range.
+    const EOrderPriceTooPrecise: u64 = 10;
 
     // === Structs ===
     /// The result of offering one resting maker to a taker.
@@ -157,6 +166,19 @@ module triex::order_info {
     /// the expiry matches the refund the vault emitted.
     public fun expired_event_parts(self: &OrderExpired): (u128, u64, u64) {
         (self.order_id, self.fee_refunded, self.fee_retained)
+    }
+
+    #[test_only]
+    /// Who and what an `OrderExpired` reports: `(trading_account_id, trader,
+    /// is_bid, original_quantity, base_asset_quantity_canceled)`.
+    public fun expired_event_order_parts(self: &OrderExpired): (ID, address, bool, u64, u64) {
+        (
+            self.trading_account_id,
+            self.trader,
+            self.is_bid,
+            self.original_quantity,
+            self.base_asset_quantity_canceled,
+        )
     }
 
     /// Emitted when an order is fully filled.
@@ -448,7 +470,13 @@ module triex::order_info {
     }
 
     /// Validates that the initial order created meets the pool requirements.
-    public(package) fun validate_inputs(order_info: &OrderInfo, timestamp: u64) {
+    /// `price_sig_figs` is the price precision of the pool's fee class, which the
+    /// pool resolves from the shared `FeePolicy` beside the order's rates.
+    public(package) fun validate_inputs(
+        order_info: &OrderInfo,
+        price_sig_figs: u8,
+        timestamp: u64,
+    ) {
         assert!(timestamp <= order_info.expire_timestamp, EInvalidExpireTimestamp);
         assert!(
             order_info.order_type >= constants::no_restriction() &&
@@ -464,6 +492,27 @@ module triex::order_info {
         order_info.price <= constants::max_price(),
             EOrderInvalidPrice,
         );
+        // The price of an order that can rest carries at most `price_sig_figs`
+        // significant figures. The rule is on the order's own price, so it needs
+        // no reference price and no per-pool setting, and it means the same at any
+        // price level: the smallest step between two prices is a set fraction of
+        // the price.
+        //
+        // The rule exists to space out the prices orders rest at, so only an
+        // order that can rest is held to it. An immediate-or-cancel or
+        // fill-or-kill order never joins the book (`assert_execution`). Its price
+        // is only a bound on what it will pay or accept: it fills at each maker's
+        // price, which passed this check when that maker was placed. Holding the
+        // bound to the grid would protect nothing, and would abort every taker
+        // that derives it from a slippage tolerance. Market orders returned above
+        // for the same reason.
+        let never_rests =
+            order_info.order_type == constants::immediate_or_cancel() ||
+            order_info.order_type == constants::fill_or_kill();
+        assert!(
+            never_rests || math::fits_sig_figs(order_info.price, price_sig_figs),
+            EOrderPriceTooPrecise,
+        );
         // A resting order smaller than one quote unit's worth of base at its own
         // price can never produce a non-zero fill, since the matcher quantizes to
         // exactly this bound — it would sit on the book forever as unfillable dust.
@@ -477,6 +526,32 @@ module triex::order_info {
             order_info.original_quantity >=
         math::min_qty_for_nonzero_quote(order_info.price, order_info.price_scaling),
             EOrderBelowMinimumSize,
+        );
+    }
+
+    /// Assert that the part of this order about to rest can be valued: its
+    /// remaining quantity, at its own price, fits in a `u64` of quote.
+    ///
+    /// Matching converts a resting maker's *entire* remainder before it knows how
+    /// much of it will cross — the `unfillable` test in `match_maker`, and the
+    /// expiry arm of `Order::generate_fill` — and `qty_to_quote` aborts when the
+    /// result does not fit. A resting bid already had to clear this, because it
+    /// locks that quote. An ask locks base only, so nothing stopped three units at
+    /// `MAX_PRICE` from resting where every taker that reached them aborted: an
+    /// order that could not be filled, expired or cleaned up, only cancelled by
+    /// its owner.
+    ///
+    /// Checked on the remainder at the moment it rests, not on the original
+    /// quantity at validation, so that it bounds exactly what the book has to live
+    /// with. An order that never rests is not constrained: an IOC or FOK taker
+    /// priced at an extreme is a common way to sweep, it settles at each maker's
+    /// price rather than its own, and those makers' values are bounded by this
+    /// same check. Once resting, a remainder only ever shrinks — by fills, or by
+    /// a modify, which can only reduce — so every later conversion of it fits.
+    public(package) fun assert_resting_value_fits(self: &OrderInfo) {
+        assert!(
+            math::qty_to_quote_fits(self.remaining_quantity(), self.price, self.price_scaling),
+            EOrderValueOverflow,
         );
     }
 
@@ -658,6 +733,17 @@ module triex::order_info {
         };
     }
 
+    /// Emit the `OrderExpired` for an order retired outside a match, identical to
+    /// the one `emit_orders_filled` emits for an expired maker.
+    public(package) fun emit_order_expired(
+        pool_id: ID,
+        trader: address,
+        fill: &Fill,
+        timestamp: u64,
+    ) {
+        event::emit(new_order_expired(pool_id, trader, fill, timestamp));
+    }
+
     public(package) fun emit_order_placed(self: &OrderInfo) {
         event::emit(OrderPlaced {
             trading_account_id: self.trading_account_id,
@@ -733,13 +819,21 @@ module triex::order_info {
     }
 
     fun order_expired_from_fill(self: &OrderInfo, fill: &Fill, timestamp: u64): OrderExpired {
+        new_order_expired(self.pool_id, self.trader(), fill, timestamp)
+    }
+
+    /// `trader` is whoever sent the transaction that expired the order — the
+    /// taker in a match, the caller of a permissionless cleanup. The maker is
+    /// `trading_account_id`.
+    fun new_order_expired(pool_id: ID, trader: address, fill: &Fill, timestamp: u64): OrderExpired {
         OrderExpired {
             trading_account_id: fill.trading_account_id(),
-            pool_id: self.pool_id,
+            pool_id,
             order_id: fill.maker_order_id(),
-            trader: self.trader(),
+            trader,
             price: fill.execution_price(),
-            is_bid: !self.is_bid(),
+            // The fill records the side that expired it, so the maker is the other.
+            is_bid: !fill.taker_is_bid(),
             original_quantity: fill.original_maker_quantity(),
             base_asset_quantity_canceled: fill.base_quantity(),
             fee_refunded: fill.maker_fee_refunded(),

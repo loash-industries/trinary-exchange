@@ -21,7 +21,7 @@ module triex::pool {
         order::Order,
         order_info::{Self, OrderInfo},
         registry::{TriexAdminCap, Registry},
-        state::{Self, State},
+        state::{Self, FeeFlows, State},
         trading_account::{Self, TradingAccount, TradeProof, TradeCap, DepositCap, WithdrawCap},
         vault
     };
@@ -46,6 +46,7 @@ module triex::pool {
     // const EInvalidAdditionalTakerFee: u64 = 19;
     const EQuoteNotApproved: u64 = 20;
     const EInvalidDecimalPair: u64 = 21;
+    const ETooManyOrders: u64 = 22;
 
     // === Constants ===
     /// Widest gap between base and quote decimals a coin pool can price. A coin
@@ -132,6 +133,7 @@ module triex::pool {
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
+        policy.assert_trading_live();
         assert!(creation_fee.value() == constants::pool_creation_fee(), EInvalidFee);
 
         create_pool<BaseAsset, QuoteAsset>(
@@ -397,8 +399,8 @@ module triex::pool {
                 self.get_quantity_out_input_fee(policy, 0, quote_quantity, clock, ctx)
         };
 
-        let mut temp_trading_account = trading_account::new(ctx);
-        let trade_proof = temp_trading_account.generate_proof_as_owner(ctx);
+        let mut temp_trading_account = trading_account::new(policy, ctx);
+        let trade_proof = temp_trading_account.generate_proof_as_owner(policy, ctx);
         temp_trading_account.deposit(base_in, ctx);
         temp_trading_account.deposit(quote_in, ctx);
         temp_trading_account.deposit(cred_in, ctx);
@@ -485,7 +487,7 @@ module triex::pool {
 
         trading_account.deposit_with_cap(deposit_cap, base_in, ctx);
         trading_account.deposit_with_cap(deposit_cap, quote_in, ctx);
-        let trade_proof = trading_account.generate_proof_as_trader(trade_cap, ctx);
+        let trade_proof = trading_account.generate_proof_as_trader(policy, trade_cap, ctx);
         let order_info = self.place_market_order(
             policy,
             trading_account,
@@ -677,6 +679,44 @@ module triex::pool {
         }
     }
 
+    /// Remove expired orders from the book on their owners' behalf. Permissionless:
+    /// the order's owner is credited exactly as when a taker's match expires it —
+    /// principal back to their settled balance, a bid's escrow split on cancel
+    /// terms — and the caller receives nothing. `withdraw_settled_amounts_permissionless`
+    /// then moves the proceeds into the owner's trading account.
+    ///
+    /// Ids that are not on the book or have not expired (`now <= expire_timestamp`)
+    /// are skipped, never aborted on, so concurrent sweeps of the same orders both
+    /// succeed. At most `constants::max_fills()` ids per call — the budget one match
+    /// may spend. Returns how many orders were removed.
+    /// #ref:functions
+    public fun clean_expired_orders<BaseAsset, QuoteAsset>(
+        self: &mut Pool<BaseAsset, QuoteAsset>,
+        order_ids: vector<u128>,
+        clock: &Clock,
+        ctx: &TxContext,
+    ): u64 {
+        assert!(order_ids.length() <= constants::max_fills(), ETooManyOrders);
+        let timestamp = clock.timestamp_ms();
+        let pool_inner = self.load_inner_mut();
+        let mut fills = pool_inner.book.expire_orders(&order_ids, timestamp);
+        let removed = fills.length();
+        if (removed == 0) return 0;
+
+        let fee_flows = pool_inner.state.process_expired_fills(&mut fills, ctx);
+        pool_inner.unlock_expiry_refunds(&fee_flows, timestamp);
+        // Expired fills earn nothing, so all that is recognized is the retained
+        // share of the escrow they released.
+        pool_inner.vault.recognize_locked_maker_fees(fee_flows.recognized());
+
+        let pool_id = pool_inner.pool_id;
+        fills.do_ref!(
+            |fill| order_info::emit_order_expired(pool_id, ctx.sender(), fill, timestamp),
+        );
+
+        removed
+    }
+
     /// Withdraw settled amounts to the `trading_account`.
     ///
     /// Does not fold pending maker turnover, unlike its `multicoin_pool` twin:
@@ -829,23 +869,43 @@ module triex::pool {
     //     self.vault.settle_trading_account(settled, owed, trading_account, trade_proof);
     // }
 
-    /// Admin function to reassign this pool to another pricing class — the only
-    /// per-pool policy operation left. Rates themselves are set on the shared
-    /// `FeePolicy` object, one transaction per class, never per pool.
+    /// Admin function to announce that this pool moves to another pricing class
+    /// — the only per-pool policy operation left. Rates themselves are set on the
+    /// shared `FeePolicy` object, one transaction per class, never per pool.
+    ///
+    /// Nothing changes yet. The move is recorded on the policy and emitted as
+    /// `PoolFeeClassStaged`, and `apply_pool_fee_class` can only carry it out from
+    /// the next epoch on, so a pool is never re-priced without notice. Staging
+    /// again replaces the pending move and restarts its clock.
     /// #ref:functions
-    public fun set_pool_fee_class<BaseAsset, QuoteAsset>(
-        self: &mut Pool<BaseAsset, QuoteAsset>,
-        policy: &FeePolicy,
+    public fun stage_pool_fee_class<BaseAsset, QuoteAsset>(
+        self: &Pool<BaseAsset, QuoteAsset>,
+        policy: &mut FeePolicy,
         fee_class: u16,
         _cap: &TriexAdminCap,
+        ctx: &TxContext,
     ) {
-        policy.assert_class_matches_quote(
+        policy.stage_pool_fee_class(
+            self.load_inner().pool_id,
             fee_class,
             type_name::with_defining_ids<QuoteAsset>(),
+            ctx,
         );
+    }
+
+    /// Admin function to carry out the move staged by `stage_pool_fee_class`.
+    /// Aborts if nothing is staged or if the staged epoch has not arrived.
+    /// Emits `PoolFeeClassSet`; from this transaction on the pool prices under
+    /// its new class.
+    /// #ref:functions
+    public fun apply_pool_fee_class<BaseAsset, QuoteAsset>(
+        self: &mut Pool<BaseAsset, QuoteAsset>,
+        policy: &mut FeePolicy,
+        _cap: &TriexAdminCap,
+        ctx: &TxContext,
+    ) {
         let self = self.load_inner_mut();
-        self.fee_class = fee_class;
-        fee_policy::emit_pool_fee_class_set(self.pool_id, fee_class);
+        self.fee_class = policy.take_due_pool_fee_class(self.pool_id, ctx);
     }
 
     // #feat:flashloan - DISABLED
@@ -1345,9 +1405,31 @@ module triex::pool {
         (base_quantity, quote_quantity, cred_quantity)
     }
 
+    /// The most significant figures a price may have to rest on this pool right
+    /// now: what a `NO_RESTRICTION` or `POST_ONLY` limit order is held to. Set by
+    /// the admin on the pool's fee class, not on the pool.
+    public fun price_sig_figs<BaseAsset, QuoteAsset>(
+        self: &Pool<BaseAsset, QuoteAsset>,
+        policy: &FeePolicy,
+        ctx: &TxContext,
+    ): u8 {
+        policy.price_sig_figs(self.load_inner().fee_class, ctx.epoch())
+    }
+
     /// The pricing class this pool belongs to in the shared `FeePolicy`.
     public fun pool_fee_class<BaseAsset, QuoteAsset>(self: &Pool<BaseAsset, QuoteAsset>): u16 {
         self.load_inner().fee_class
+    }
+
+    /// The class staged for this pool by `stage_pool_fee_class`, and the first
+    /// epoch `apply_pool_fee_class` can move it there. When nothing is staged
+    /// this is the pool's current class and epoch 0.
+    public fun pool_fee_class_next<BaseAsset, QuoteAsset>(
+        self: &Pool<BaseAsset, QuoteAsset>,
+        policy: &FeePolicy,
+    ): (u16, u64) {
+        let self = self.load_inner();
+        policy.staged_pool_fee_class(self.pool_id, self.fee_class)
     }
 
     /// Returns the (taker_fee, maker_fee) entry rung for the pool — what an
@@ -1372,8 +1454,15 @@ module triex::pool {
         policy.active_schedule(self.load_inner().fee_class, ctx.epoch())
     }
 
-    /// Returns the ladder staged to take over, and the epoch it does. Equal to
-    /// the active one when nothing is pending.
+    /// Returns the ladder this pool's own class has staged to take over, and the
+    /// epoch it does. Equal to the active one when nothing is pending.
+    ///
+    /// This is what prices the pool from the next epoch boundary: a re-pricing
+    /// of its class takes over by itself. A staged move to another class does
+    /// not. It lands only when `apply_pool_fee_class` runs, and until then this
+    /// class, re-priced or not, keeps pricing the pool. The move is reported by
+    /// `pool_fee_class_next`, and the destination's ladder by
+    /// `fee_policy::next_schedule` of that class.
     public fun pool_fee_schedule_next<BaseAsset, QuoteAsset>(
         self: &Pool<BaseAsset, QuoteAsset>,
         policy: &FeePolicy,
@@ -1603,6 +1692,31 @@ module triex::pool {
     // }
 
     // === Private Functions ===
+    /// Makers whose orders expired get the refundable share of their escrow
+    /// credited to settled balances, so it has to leave the reserve for the pool
+    /// balance that pays settlements out.
+    fun unlock_expiry_refunds<BaseAsset, QuoteAsset>(
+        self: &mut PoolInner<BaseAsset, QuoteAsset>,
+        fee_flows: &FeeFlows,
+        timestamp: u64,
+    ) {
+        let refunds = fee_flows.refunded();
+        let mut refund_idx = 0;
+        while (refund_idx < refunds.length()) {
+            let refund = &refunds[refund_idx];
+            self
+                .vault
+                .unlock_quote_fees(
+                    self.pool_id,
+                    refund.refund_order_id(),
+                    refund.refund_trading_account_id(),
+                    refund.refund_amount(),
+                    timestamp,
+                );
+            refund_idx = refund_idx + 1;
+        };
+    }
+
     fun place_order_int<BaseAsset, QuoteAsset>(
         self: &mut Pool<BaseAsset, QuoteAsset>,
         policy: &FeePolicy,
@@ -1618,6 +1732,9 @@ module triex::pool {
         market_order: bool,
         ctx: &TxContext,
     ): OrderInfo {
+        // Every order and every swap on this pool comes through here, so this
+        // one check is the whole of the exchange-wide halt for a coin pool.
+        policy.assert_trading_live();
         // #feat:ewma
         // self.update_ewma_state(clock, ctx);
         // let ewma_state = self.load_ewma_state();
@@ -1639,7 +1756,8 @@ module triex::pool {
                 taker_fee_rate,
                 maker_fee_rate,
                 cancel_retention_bps,
-            ) = policy.resolve_with_retention(
+                price_sig_figs,
+            ) = policy.resolve_for_placement(
                 pool_inner.fee_class,
                 turnover,
                 ctx.epoch(),
@@ -1661,7 +1779,7 @@ module triex::pool {
                 clock.timestamp_ms(),
                 pool_inner.book.price_scaling(),
             );
-            pool_inner.book.create_order(&mut order_info, clock.timestamp_ms());
+            pool_inner.book.create_order(&mut order_info, price_sig_figs, clock.timestamp_ms());
             let (settled, owed, fee_flows) = pool_inner
                 .state
                 .process_create(
@@ -1671,24 +1789,7 @@ module triex::pool {
                     maker_fee_rate,
                     ctx,
                 );
-            // Makers whose orders expired during this match get the refundable
-            // share of their escrow credited to settled balances, so it has to
-            // leave the reserve for the pool balance that pays settlements out.
-            let refunds = fee_flows.refunded();
-            let mut refund_idx = 0;
-            while (refund_idx < refunds.length()) {
-                let refund = &refunds[refund_idx];
-                pool_inner
-                    .vault
-                    .unlock_quote_fees(
-                        pool_inner.pool_id,
-                        refund.refund_order_id(),
-                        refund.refund_trading_account_id(),
-                        refund.refund_amount(),
-                        clock.timestamp_ms(),
-                    );
-                refund_idx = refund_idx + 1;
-            };
+            pool_inner.unlock_expiry_refunds(&fee_flows, clock.timestamp_ms());
             // Bid fees ride in with the quote the user pays (fee deposit); ask
             // fees were carved out of quote proceeds and are moved to the
             // reserve after settlement below.
@@ -1794,6 +1895,7 @@ module triex::pool {
         creation_fee: Coin<CRED>,
         ctx: &mut TxContext,
     ): ID {
+        policy.assert_trading_live();
         assert!(creation_fee.value() == constants::pool_creation_fee(), EInvalidFee);
 
         create_pool<BaseAsset, QuoteAsset>(

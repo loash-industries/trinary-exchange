@@ -118,7 +118,7 @@ module triex::coin_book_workload_tests {
             ts,
             ps,
         );
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
 
         info.order_id()
     }
@@ -143,7 +143,7 @@ module triex::coin_book_workload_tests {
             ts,
             ps,
         );
-        book.create_order(&mut info, ts);
+        book.create_order(&mut info, constants::max_price_sig_figs(), ts);
     }
 
     /// Seed the measured book shape: a deep parked tail, then a band of
