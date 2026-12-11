@@ -1,7 +1,7 @@
 # Capability Objects in Trinary Exchange
 
-This document catalogs every capability ("cap") object across the two packages in
-this repository — [`triex/`](packages/triex/) and [`token/`](packages/token/) — and spells
+This document catalogs every capability ("cap") object in [`triex/`](packages/triex/) and
+in the [`token`](https://github.com/loash-industries/cred) package it depends on for CRED, and spells
 out what the operator (Trinary Exchange) can and cannot do with each one.
 
 On Sui, a capability is an object whose *possession* is the authorization: any
@@ -317,7 +317,8 @@ should weigh this when assessing operator trust.
 
 ## 2. `TreasuryCap<CRED>` — locked away, burn-only
 
-Defined behavior in [`cred.move`](packages/token/sources/cred.move). The key design
+Defined behavior in [`cred.move`](https://github.com/loash-industries/cred/blob/main/packages/token/sources/cred.move),
+which lives in [`loash-industries/cred`](https://github.com/loash-industries/cred). The key design
 decision: **the operator does not hold this cap — nobody does.**
 
 At `init`, the module:
@@ -387,7 +388,7 @@ unilaterally.
 
 ## 4. Implicit Sui platform capabilities
 
-These are not defined in this repo but exist for every published Sui package,
+These are not defined in either package but exist for every published Sui package,
 and they bound every guarantee above:
 
 - **`UpgradeCap`** — issued to the publisher for each of `token` and

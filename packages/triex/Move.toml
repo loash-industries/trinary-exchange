@@ -4,7 +4,7 @@ edition = "2024"
 version = "0.0.1"
 
 [dependencies]
-token = { local = "../token" }
+token = { git = "https://github.com/loash-industries/cred.git", subdir = "packages/token", rev = "d47fa27f686009151787e3d25c75462fd2ebe087" }
 multicoin = { git = "https://github.com/Algorithmic-Warfare/multicoin", subdir = "packages/multicoin", rev = "2772c26d24c02671726d39f167b8f772777875d9" }
 
 [environments]

@@ -111,8 +111,8 @@ the precision is always valid, since nothing is finer than one raw unit.
 
 Pools support two fee modes:
 
-- **CRED fees** — fees denominated in `CRED` (from the sibling
-  [`token`](../token/) package), the protocol's neutral trading currency;
+- **CRED fees** — fees denominated in `CRED` (from the
+  [`token`](https://github.com/loash-industries/cred) package), the protocol's neutral trading currency;
   `burn_cred` burns collected CRED. CRED is not a governance token — it is
   used only to pay fees and confers no voting or staking rights.
 - **Quote fees** — the `..._with_quote_fees` order variants accrue fees in
@@ -190,8 +190,8 @@ sources/
 
 Declared in [`Move.toml`](Move.toml):
 
-- `token` — local sibling package (`../token`) providing the `CRED` coin and
-  its protected treasury.
+- `token` — git dependency on [loash-industries/cred](https://github.com/loash-industries/cred)
+  (`packages/token`), providing the `CRED` coin and its protected treasury.
 - `multicoin` — git dependency on
   [Algorithmic-Warfare/multicoin](https://github.com/Algorithmic-Warfare/multicoin),
   the multi-asset balance standard used for multicoin pool base assets.
