@@ -2,8 +2,9 @@
 
 Sui Move smart contracts for **Trinary Exchange** — a decentralized central limit order
 book (CLOB) exchange built on [Sui](https://sui.io). This repository contains the
-on-chain Move packages that power the exchange. CRED, its native fee currency, lives in
-[`loash-industries/cred`](https://github.com/loash-industries/cred).
+on-chain Move packages that power the exchange. CRED, its native fee currency,
+lives in [`loash-industries/cred`](https://github.com/loash-industries/cred);
+see [crednet.work](https://crednet.work/?utm_source=github&utm_medium=referral&utm_campaign=trinary-exchange&utm_content=readme) for its live issuance and on-chain addresses.
 
 ## Packages
 
