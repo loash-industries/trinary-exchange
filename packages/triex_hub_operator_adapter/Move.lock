@@ -5,30 +5,36 @@
 version = 4
 
 [pinned.testnet_stillness.MoveStdlib]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "83f11dc85d5695a57894329b005b78d75f9bb059" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
 use_environment = "testnet_stillness"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet_stillness.MoveStdlib_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "bf0c491c17b83a69df85f0e82fd55515484d585a" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
 use_environment = "testnet_stillness"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet_stillness.Sui]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "83f11dc85d5695a57894329b005b78d75f9bb059" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
 use_environment = "testnet_stillness"
 manifest_digest = "38D8855849DF7CA0FAD3B9510DD9EC3755149F5B283E45CA6547194ADFF90D73"
 deps = { MoveStdlib = "MoveStdlib" }
 
 [pinned.testnet_stillness.Sui_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "bf0c491c17b83a69df85f0e82fd55515484d585a" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
 use_environment = "testnet_stillness"
 manifest_digest = "38D8855849DF7CA0FAD3B9510DD9EC3755149F5B283E45CA6547194ADFF90D73"
 deps = { MoveStdlib = "MoveStdlib_1" }
 
 [pinned.testnet_stillness.multicoin]
+source = { local = "../multicoin" }
+use_environment = "testnet_stillness"
+manifest_digest = "F9E9049D3BBD97DDD059B97AA23436FCF53B91042015F80D4B5593407FD6A1F8"
+deps = { Sui = "Sui_1" }
+
+[pinned.testnet_stillness.multicoin_1]
 source = { git = "https://github.com/Algorithmic-Warfare/multicoin", subdir = "packages/multicoin", rev = "2772c26d24c02671726d39f167b8f772777875d9" }
 use_environment = "testnet_stillness"
 manifest_digest = "F9E9049D3BBD97DDD059B97AA23436FCF53B91042015F80D4B5593407FD6A1F8"
@@ -43,20 +49,20 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.testnet_stillness.triex]
 source = { local = "../triex" }
 use_environment = "testnet_stillness"
-manifest_digest = "0A110F249509757AB183FE5F46B6E6135FA012D3E70E4A4A349A0471A5607C3A"
+manifest_digest = "0F506A189FAFE6F87620FE76763D702424301496510DCB5811B264E423E01D3C"
 deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", token = "token" }
 
 [pinned.testnet_stillness.triex_hub_operator_adapter]
 source = { root = true }
 use_environment = "testnet_stillness"
-manifest_digest = "EEFE7C4047C772861851F9B269D54DFC5B8163C33FC8298CD1847A2AF7A69A7D"
+manifest_digest = "77ECC89996B8AB719A9FFB5C792D9ADB89ABC6F8808DC4B9A0336CED32B7EE57"
 deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", triex = "triex", warehouse_receipts = "warehouse_receipts", world = "world" }
 
 [pinned.testnet_stillness.warehouse_receipts]
 source = { git = "https://github.com/loash-industries/warehouse-receipts.git", subdir = "packages/contracts", rev = "fe73b95a753d440ae3944b71217fb39a07cecac2" }
 use_environment = "testnet_stillness"
 manifest_digest = "EBA158B43BC72D8D7383A9F53ACD1F4C67E5F081C220FBFD5A298D8844FBF0C7"
-deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", world = "world" }
+deps = { multicoin = "multicoin_1", std = "MoveStdlib", sui = "Sui", world = "world" }
 
 [pinned.testnet_stillness.world]
 source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/world", rev = "d33ff232bd3878e8f9ad0721e18564b21facc925" }

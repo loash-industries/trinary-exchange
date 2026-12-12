@@ -5,31 +5,31 @@
 version = 4
 
 [pinned.testnet_stillness.MoveStdlib]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "b0535f1f3a3310e71790e90d8ae4e8ca840c897e" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
 use_environment = "testnet_stillness"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet_stillness.MoveStdlib_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "ceaaff1cc84c1ba2f12c4e7928914ece81fbdd0f" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
 use_environment = "testnet_stillness"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
 [pinned.testnet_stillness.Sui]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "b0535f1f3a3310e71790e90d8ae4e8ca840c897e" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
 use_environment = "testnet_stillness"
 manifest_digest = "38D8855849DF7CA0FAD3B9510DD9EC3755149F5B283E45CA6547194ADFF90D73"
 deps = { MoveStdlib = "MoveStdlib" }
 
 [pinned.testnet_stillness.Sui_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "ceaaff1cc84c1ba2f12c4e7928914ece81fbdd0f" }
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
 use_environment = "testnet_stillness"
 manifest_digest = "38D8855849DF7CA0FAD3B9510DD9EC3755149F5B283E45CA6547194ADFF90D73"
 deps = { MoveStdlib = "MoveStdlib_1" }
 
 [pinned.testnet_stillness.multicoin]
-source = { git = "https://github.com/Algorithmic-Warfare/multicoin", subdir = "packages/multicoin", rev = "2772c26d24c02671726d39f167b8f772777875d9" }
+source = { local = "../multicoin" }
 use_environment = "testnet_stillness"
 manifest_digest = "F9E9049D3BBD97DDD059B97AA23436FCF53B91042015F80D4B5593407FD6A1F8"
 deps = { Sui = "Sui_1" }
@@ -43,5 +43,5 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.testnet_stillness.triex]
 source = { root = true }
 use_environment = "testnet_stillness"
-manifest_digest = "0A110F249509757AB183FE5F46B6E6135FA012D3E70E4A4A349A0471A5607C3A"
+manifest_digest = "0F506A189FAFE6F87620FE76763D702424301496510DCB5811B264E423E01D3C"
 deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", token = "token" }
