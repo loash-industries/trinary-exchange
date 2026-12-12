@@ -286,7 +286,9 @@ module triex::pool_clean_expired_tests {
         assert!(is_resting(&mut test, &f, f.alice, live_bid.order_id()));
         assert!(is_resting(&mut test, &f, f.bob, boundary_ask.order_id()));
 
-        set_clock(expire + 2, &mut test);
+        // Well past its expiry: each test transaction moves the test clock on by
+        // 1ms, so it cannot be set to exactly `expire + 2` here.
+        set_clock(expire + 100, &mut test);
         assert!(clean(&mut test, &f, vector[boundary_ask.order_id()]) == 1);
         assert!(event::events_by_type<vault::PoolFeesRefunded>().is_empty());
         assert!(expired_events() == vector[vector[0, 0]]);
@@ -311,13 +313,18 @@ module triex::pool_clean_expired_tests {
 
     /// An order is live on its expiry instant, as in matching, so a call that
     /// finds nothing expired removes nothing; one millisecond later it is cleaned.
+    /// Each test transaction moves the test clock on by 1ms, so the clock cannot
+    /// be set to `expire` and then `expire + 1`: the second order, expiring
+    /// later, is the one checked one millisecond past its expiry.
     #[test]
     fun order_is_not_removed_at_its_expire_timestamp() {
         let mut test = begin(OWNER);
         let f = setup(&mut test);
         let expire = pool_test_utils::get_time(&mut test) + 100;
+        let later_expire = expire + 100;
 
         let bid = place(&mut test, ALICE, &f, f.alice, price(), true, expire);
+        let later_bid = place(&mut test, ALICE, &f, f.alice, price(), true, later_expire);
 
         set_clock(expire, &mut test);
         assert!(clean(&mut test, &f, vector[bid.order_id()]) == 0);
@@ -325,7 +332,9 @@ module triex::pool_clean_expired_tests {
         assert!(event::events_by_type<vault::PoolFeesRefunded>().is_empty());
         assert!(is_resting(&mut test, &f, f.alice, bid.order_id()));
 
-        set_clock(expire + 1, &mut test);
+        set_clock(later_expire + 1, &mut test);
+        assert!(clean(&mut test, &f, vector[later_bid.order_id()]) == 1);
+        assert!(!is_resting(&mut test, &f, f.alice, later_bid.order_id()));
         assert!(clean(&mut test, &f, vector[bid.order_id()]) == 1);
         assert!(!is_resting(&mut test, &f, f.alice, bid.order_id()));
 

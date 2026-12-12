@@ -463,21 +463,28 @@ module triex::integration_multicoin_pool_clean_expired_tests {
     }
 
     /// An order is live on its expiry instant, as in matching; it can be cleaned
-    /// one millisecond later.
+    /// one millisecond later. Each test transaction moves the test clock on by
+    /// 1ms, so the clock cannot be set to `expire` and then `expire + 1`: the
+    /// second order, expiring later, is the one checked one millisecond past its
+    /// expiry.
     #[test]
     fun order_is_not_removed_at_its_expire_timestamp() {
         let mut test = begin(OWNER);
         let (f, collection_cap) = setup(&mut test);
         let expire = now(&mut test) + 100;
+        let later_expire = expire + 100;
 
         let bid = place(&mut test, ALICE, f.pool_id, f.alice, PRICE, true, expire);
+        let later_bid = place(&mut test, ALICE, f.pool_id, f.alice, PRICE, true, later_expire);
 
         set_clock(expire, &mut test);
         assert!(clean(&mut test, f.pool_id, vector[bid.order_id()]) == 0);
         assert!(expired_events().is_empty());
         assert!(is_resting(&mut test, f.pool_id, f.alice, bid.order_id()));
 
-        set_clock(expire + 1, &mut test);
+        set_clock(later_expire + 1, &mut test);
+        assert!(clean(&mut test, f.pool_id, vector[later_bid.order_id()]) == 1);
+        assert!(!is_resting(&mut test, f.pool_id, f.alice, later_bid.order_id()));
         assert!(clean(&mut test, f.pool_id, vector[bid.order_id()]) == 1);
         assert!(!is_resting(&mut test, f.pool_id, f.alice, bid.order_id()));
 
