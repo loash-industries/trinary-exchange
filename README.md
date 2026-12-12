@@ -11,6 +11,7 @@ on-chain Move packages that power the exchange. CRED, its native fee currency, l
 | --- | --- | --- |
 | `triex` | [`packages/triex/`](packages/triex/) | The core exchange: order book, matching engine, pools (Book / State / Vault), trading account, multi-coin pool, and admin controls. |
 | `triex_hub_operator_adapter` | [`packages/triex_hub_operator_adapter/`](packages/triex_hub_operator_adapter/) | The operator adapter `triex::fee_policy` pins, binding a multicoin collection's hub-share payout to its storage unit's owner. |
+| `warehouse_receipts` | [`packages/warehouse_receipts/`](packages/warehouse_receipts/) | Receipts for items held in a sealed world-contracts v1 vault entity, minted on deposit and burned on redeem. Imported from [`loash-industries/warehouse-receipts`](https://github.com/loash-industries/warehouse-receipts) branch `cycle-8` at `f713551`. |
 
 `triex` depends on the `token` package (the `CRED` coin) from [`loash-industries/cred`](https://github.com/loash-industries/cred)
 as a git dependency pinned to a commit, and on the external
