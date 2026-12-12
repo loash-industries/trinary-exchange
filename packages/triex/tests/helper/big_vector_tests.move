@@ -25,6 +25,37 @@ module triex::big_vector_tests {
     }
 
     #[test]
+    /// `slice_find` locates every present key and none of the gaps around them,
+    /// at every depth, without aborting.
+    fun test_slice_find() {
+        let mut bv = empty_for_test();
+        let (ref, _) = bv.slice_find(0);
+        assert!(ref.slice_is_null());
+
+        let mut k = 2;
+        while (k <= 40) {
+            bv.insert(k, (k as u8));
+            k = k + 2;
+        };
+        assert!(bv.depth() >= 2);
+
+        let mut k = 0;
+        while (k <= 42) {
+            let (ref, off) = bv.slice_find(k);
+            if (k > 0 && k <= 40 && k % 2 == 0) {
+                let slice = bv.borrow_slice(ref);
+                assert!(slice.slice_key(off) == k);
+                assert!(*slice.slice_borrow(off) == (k as u8));
+            } else {
+                assert!(ref.slice_is_null());
+            };
+            k = k + 1;
+        };
+
+        bv.drop()
+    }
+
+    #[test]
     fun test_drop() {
         let mut bv = empty_for_test();
         bv.insert(42, 1);

@@ -95,7 +95,7 @@ module triex::book_workload_tests {
             ts,
             1,
         );
-        b.create_order(&mut info, ts);
+        b.create_order(&mut info, constants::max_price_sig_figs(), ts);
 
         info.order_id()
     }
@@ -118,7 +118,7 @@ module triex::book_workload_tests {
             ts,
             1,
         );
-        b.create_order(&mut info, ts);
+        b.create_order(&mut info, constants::max_price_sig_figs(), ts);
     }
 
     fun band_price(slot: u64): u64 {

@@ -35,7 +35,7 @@ module triex::coin_book_dry_run_tests {
             0,
             book::price_scaling(b),
         );
-        b.create_order(&mut oi, 0);
+        b.create_order(&mut oi, constants::max_price_sig_figs(), 0);
         assert!(oi.order_inserted(), 0);
     }
 
@@ -148,7 +148,7 @@ module triex::coin_book_dry_run_tests {
             0,
             book::price_scaling(b),
         );
-        b.create_order(&mut oi, 0);
+        b.create_order(&mut oi, constants::max_price_sig_figs(), 0);
         oi.calculate_partial_fill_balances(DUST_RATE, 9_000_000);
         oi
     }

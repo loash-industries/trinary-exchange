@@ -69,7 +69,7 @@ module triex::book_invariant_tests {
     /// Rest an order that must not cross. Returns `none` if it would have.
     fun try_rest(book: &mut Book, price: u64, is_bid: bool): Option<u128> {
         let mut info = order(constants::no_restriction(), price, qty(), is_bid);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         if (info.order_inserted()) option::some(info.order_id()) else option::none()
     }
 
@@ -183,7 +183,7 @@ module triex::book_invariant_tests {
                         qty() * n,
                         taker_is_bid,
                     );
-                    book.create_order(&mut info, 0);
+                    book.create_order(&mut info, constants::max_price_sig_figs(), 0);
                     // Whatever the sweep retired is no longer live; rebuild the
                     // side's list from what the book still reports.
                     let mut still = vector[];

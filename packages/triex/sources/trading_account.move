@@ -3,6 +3,20 @@
 /// owner directly, or by any `TradeCap` owner. The owner can generate a `TradeProof` without the risk of
 /// equivocation. The `TradeCap` owner, due to it being an owned object, risks equivocation when generating
 /// a `TradeProof`. Generally, a high frequency trading engine will trade as the default owner.
+///
+/// Every entry point that creates an account, mints a cap, or produces a `TradeProof` takes the
+/// shared `FeePolicy` for one reason: to check that the package version running it has not been
+/// retired (`fee_policy::disable_version`). An account cannot carry that gate itself, because a
+/// retired version would have to be fenced off account by account; one shared set retires it
+/// from every account at once.
+///
+/// Deposits and withdrawals take no policy, on purpose. `FeePolicy` is read by every order on the
+/// exchange, and any sender willing to pay gas can declare it mutable and crowd it (TRIEX-149).
+/// Moving funds between a wallet and an account must never queue behind that, so it reads no
+/// object but the account. The price is that a retired version's deposit and withdraw code stays
+/// callable; those functions only move the owner's (or a cap holder's) own balance and are kept
+/// small for that reason. Views take no policy either, and neither does `revoke_trade_cap`, which
+/// only takes authority away.
 module triex::trading_account {
     use multicoin::multicoin::{Self, Balance as MultiCoinBalance};
     use std::type_name::{Self, TypeName};
@@ -15,7 +29,11 @@ module triex::trading_account {
         event,
         vec_set::{Self, VecSet}
     };
-    use triex::{fee_turnover::{Self, EpochAmount, FeeTurnover}, registry::Registry};
+    use triex::{
+        fee_policy::FeePolicy,
+        fee_turnover::{Self, EpochAmount, FeeTurnover},
+        registry::Registry
+    };
 
     // use fun df::borrow as UID.borrow;
     // use fun df::exists_ as UID.exists_;
@@ -136,20 +154,10 @@ module triex::trading_account {
     }
 
     // === Public-Mutative Functions ===
+    /// Create a new trading account owned by the sender.
     /// #ref:functions
-    public fun new(ctx: &mut TxContext): TradingAccount {
-        let id = object::new(ctx);
-        event::emit(TradingAccountEvent {
-            trading_account_id: id.to_inner(),
-            owner: ctx.sender(),
-        });
-
-        TradingAccount {
-            id,
-            owner: ctx.sender(),
-            balances: bag::new(ctx),
-            allow_listed: vec_set::empty(),
-        }
+    public fun new(policy: &FeePolicy, ctx: &mut TxContext): TradingAccount {
+        new_with_custom_owner(policy, ctx.sender(), ctx)
     }
 
     // #[deprecated(note = b"This function is deprecated, use `new_with_custom_owner` instead.")]
@@ -159,7 +167,12 @@ module triex::trading_account {
 
     /// Create a new trading account with an owner.
     /// #ref:functions
-    public fun new_with_custom_owner(owner: address, ctx: &mut TxContext): TradingAccount {
+    public fun new_with_custom_owner(
+        policy: &FeePolicy,
+        owner: address,
+        ctx: &mut TxContext,
+    ): TradingAccount {
+        policy.assert_version_enabled();
         let id = object::new(ctx);
         event::emit(TradingAccountEvent {
             trading_account_id: id.to_inner(),
@@ -179,8 +192,12 @@ module triex::trading_account {
     /// returned to the caller: a caller holding caps on an account someone else owns
     /// could drain whatever that owner deposits.
     /// #ref:functions
-    public fun new_with_custom_owner_and_caps(owner: address, ctx: &mut TxContext): TradingAccount {
-        let mut trading_account = new_with_custom_owner(owner, ctx);
+    public fun new_with_custom_owner_and_caps(
+        policy: &FeePolicy,
+        owner: address,
+        ctx: &mut TxContext,
+    ): TradingAccount {
+        let mut trading_account = new_with_custom_owner(policy, owner, ctx);
 
         let deposit_cap = mint_deposit_cap_internal(&mut trading_account, ctx);
         let withdraw_cap = mint_withdraw_cap_internal(&mut trading_account, ctx);
@@ -203,12 +220,20 @@ module triex::trading_account {
     /// `mint_*_cap`, `withdraw`, ...) can never be called on this account. The returned
     /// caps are the only way to control it and cannot be revoked or replaced: store
     /// them where only the owning module can reach them.
+    ///
+    /// The owning package keeps calling the Triex version it was published or last
+    /// upgraded against. Once that version is retired (`fee_policy::disable_version`),
+    /// the account can no longer trade until the package is upgraded to a version still
+    /// allowed; a package that can no longer be upgraded never trades from it again.
+    /// Deposits and withdrawals through the caps are outside the version gate and keep
+    /// working either way.
     /// #ref:functions
     public fun new_with_uid_owner_and_caps(
+        policy: &FeePolicy,
         owner: &mut UID,
         ctx: &mut TxContext,
     ): (TradingAccount, DepositCap, WithdrawCap, TradeCap) {
-        let mut trading_account = new_with_custom_owner(owner.to_address(), ctx);
+        let mut trading_account = new_with_custom_owner(policy, owner.to_address(), ctx);
 
         let deposit_cap = mint_deposit_cap_internal(&mut trading_account, ctx);
         let withdraw_cap = mint_withdraw_cap_internal(&mut trading_account, ctx);
@@ -276,7 +301,12 @@ module triex::trading_account {
 
     /// Mint a `TradeCap`, only owner can mint a `TradeCap`.
     /// #ref:functions
-    public fun mint_trade_cap(trading_account: &mut TradingAccount, ctx: &mut TxContext): TradeCap {
+    public fun mint_trade_cap(
+        trading_account: &mut TradingAccount,
+        policy: &FeePolicy,
+        ctx: &mut TxContext,
+    ): TradeCap {
+        policy.assert_version_enabled();
         trading_account.validate_owner(ctx);
         trading_account.mint_trade_cap_internal(ctx)
     }
@@ -285,8 +315,10 @@ module triex::trading_account {
     /// #ref:functions
     public fun mint_deposit_cap(
         trading_account: &mut TradingAccount,
+        policy: &FeePolicy,
         ctx: &mut TxContext,
     ): DepositCap {
+        policy.assert_version_enabled();
         trading_account.validate_owner(ctx);
         trading_account.mint_deposit_cap_internal(ctx)
     }
@@ -295,14 +327,20 @@ module triex::trading_account {
     /// #ref:functions
     public fun mint_withdraw_cap(
         trading_account: &mut TradingAccount,
+        policy: &FeePolicy,
         ctx: &mut TxContext,
     ): WithdrawCap {
+        policy.assert_version_enabled();
         trading_account.validate_owner(ctx);
         trading_account.mint_withdraw_cap_internal(ctx)
     }
 
     /// Revoke a `TradeCap`. Only the owner can revoke a `TradeCap`.
     /// Can also be used to revoke `DepositCap` and `WithdrawCap`.
+    ///
+    /// Outside the version gate on purpose: revoking only takes authority away,
+    /// so an owner can kill a leaked cap even while every version is retired,
+    /// instead of racing its holder the moment one is enabled again.
     /// #ref:functions
     public fun revoke_trade_cap(
         trading_account: &mut TradingAccount,
@@ -320,8 +358,10 @@ module triex::trading_account {
     /// #ref:functions
     public fun generate_proof_as_owner(
         trading_account: &mut TradingAccount,
+        policy: &FeePolicy,
         ctx: &TxContext,
     ): TradeProof {
+        policy.assert_version_enabled();
         trading_account.validate_owner(ctx);
 
         TradeProof {
@@ -335,9 +375,11 @@ module triex::trading_account {
     /// #ref:functions
     public fun generate_proof_as_trader(
         trading_account: &mut TradingAccount,
+        policy: &FeePolicy,
         trade_cap: &TradeCap,
         ctx: &TxContext,
     ): TradeProof {
+        policy.assert_version_enabled();
         trading_account.validate_trader(trade_cap);
 
         TradeProof {
@@ -359,7 +401,7 @@ module triex::trading_account {
             true,
         );
 
-        let proof = trading_account.generate_proof_as_owner(ctx);
+        let proof = trading_account.owner_proof(ctx);
         trading_account.deposit_with_proof(&proof, coin.into_balance());
     }
 
@@ -414,7 +456,7 @@ module triex::trading_account {
         withdraw_amount: u64,
         ctx: &mut TxContext,
     ): Coin<T> {
-        let proof = generate_proof_as_owner(trading_account, ctx);
+        let proof = trading_account.owner_proof(ctx);
         let coin = trading_account
             .withdraw_with_proof(&proof, withdraw_amount, false)
             .into_coin(ctx);
@@ -428,8 +470,11 @@ module triex::trading_account {
     }
 
     /// #ref:functions
-    public fun withdraw_all<T>(trading_account: &mut TradingAccount, ctx: &mut TxContext): Coin<T> {
-        let proof = generate_proof_as_owner(trading_account, ctx);
+    public fun withdraw_all<T>(
+        trading_account: &mut TradingAccount,
+        ctx: &mut TxContext,
+    ): Coin<T> {
+        let proof = trading_account.owner_proof(ctx);
         let coin = trading_account.withdraw_with_proof(&proof, 0, true).into_coin(ctx);
         trading_account.emit_balance_event(
             type_name::with_defining_ids<T>(),
@@ -456,7 +501,7 @@ module triex::trading_account {
             true,
         );
 
-        let proof = trading_account.generate_proof_as_owner(ctx);
+        let proof = trading_account.owner_proof(ctx);
         trading_account.deposit_multicoin_with_proof(&proof, multicoin_balance, ctx);
     }
 
@@ -488,7 +533,7 @@ module triex::trading_account {
         withdraw_amount: u64,
         ctx: &mut TxContext,
     ): MultiCoinBalance {
-        let proof = generate_proof_as_owner(trading_account, ctx);
+        let proof = trading_account.owner_proof(ctx);
         let bal = trading_account.withdraw_multicoin_with_proof(
             &proof,
             collection_id,
@@ -515,7 +560,7 @@ module triex::trading_account {
         asset_id: u64,
         ctx: &mut TxContext,
     ): MultiCoinBalance {
-        let proof = generate_proof_as_owner(trading_account, ctx);
+        let proof = trading_account.owner_proof(ctx);
         let bal = trading_account.withdraw_multicoin_with_proof(
             &proof,
             collection_id,
@@ -764,6 +809,18 @@ module triex::trading_account {
         ctx: &TxContext,
     ): TradeProof {
         trading_account.validate_deposit_cap(deposit_cap);
+
+        TradeProof {
+            trading_account_id: object::id(trading_account),
+            trader: ctx.sender(),
+        }
+    }
+
+    /// A `TradeProof` for the owner that skips the version gate. Only for moving
+    /// funds between the owner's wallet and the account: a proof that reaches a
+    /// pool must come from `generate_proof_as_owner` or `generate_proof_as_trader`.
+    fun owner_proof(trading_account: &TradingAccount, ctx: &TxContext): TradeProof {
+        trading_account.validate_owner(ctx);
 
         TradeProof {
             trading_account_id: object::id(trading_account),

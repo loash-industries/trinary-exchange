@@ -58,7 +58,7 @@ module triex::book_hot_buffer_tests {
 
     fun rest(book: &mut Book, price: u64, is_bid: bool): u128 {
         let mut info = order(constants::no_restriction(), price, qty(), is_bid, 0);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
         assert!(info.order_inserted());
 
         info.order_id()
@@ -67,7 +67,7 @@ module triex::book_hot_buffer_tests {
     /// Cross the book with an IOC taker for `n` whole orders.
     fun sweep(book: &mut Book, price: u64, n: u64, is_bid: bool): OrderInfo {
         let mut info = order(constants::immediate_or_cancel(), price, qty() * n, is_bid, 0);
-        book.create_order(&mut info, 0);
+        book.create_order(&mut info, constants::max_price_sig_figs(), 0);
 
         info
     }

@@ -123,7 +123,7 @@ module triex::coin_order_info_coverage_tests {
             100,
             false,
         );
-        info.validate_inputs(101);
+        info.validate_inputs(constants::max_price_sig_figs(), 101);
     }
 
     #[test]
@@ -135,7 +135,7 @@ module triex::coin_order_info_coverage_tests {
             constants::max_u64(),
             false,
         );
-        info.validate_inputs(0);
+        info.validate_inputs(constants::max_price_sig_figs(), 0);
     }
 
     #[test]
@@ -147,7 +147,7 @@ module triex::coin_order_info_coverage_tests {
             constants::max_u64(),
             true,
         );
-        info.validate_inputs(0);
+        info.validate_inputs(constants::max_price_sig_figs(), 0);
     }
 
     #[test]

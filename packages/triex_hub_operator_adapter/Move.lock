@@ -35,7 +35,7 @@ manifest_digest = "F9E9049D3BBD97DDD059B97AA23436FCF53B91042015F80D4B5593407FD6A
 deps = { Sui = "Sui_1" }
 
 [pinned.testnet_stillness.token]
-source = { local = "../token" }
+source = { git = "https://github.com/loash-industries/cred.git", subdir = "packages/token", rev = "d47fa27f686009151787e3d25c75462fd2ebe087" }
 use_environment = "testnet_stillness"
 manifest_digest = "16363423CD37589C5B9A56E3F9E984FED988276E0134635135B45CB4480A9484"
 deps = { std = "MoveStdlib", sui = "Sui" }
@@ -43,7 +43,7 @@ deps = { std = "MoveStdlib", sui = "Sui" }
 [pinned.testnet_stillness.triex]
 source = { local = "../triex" }
 use_environment = "testnet_stillness"
-manifest_digest = "835FE8BDE3667D6657EBADF174E9A70AE89B8DB6DEE61C0F84BF0A8327387E0B"
+manifest_digest = "0A110F249509757AB183FE5F46B6E6135FA012D3E70E4A4A349A0471A5607C3A"
 deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", token = "token" }
 
 [pinned.testnet_stillness.triex_hub_operator_adapter]

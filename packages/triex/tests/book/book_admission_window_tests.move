@@ -4,19 +4,50 @@
 /// multicoin fixture.
 #[test_only]
 module triex::book_admission_window_tests {
-    use triex::admission_window_test_utils::{Self as utils, multicoin};
+    use triex::{admission_window_test_utils::{Self as utils, multicoin}, book::hot_capacity};
+
+    // The grid — buffer occupancy x tree depth x price class, with both entry paths
+    // into the window — is split per buffer occupancy rather than run as one test,
+    // as it is on the coin book: a single test over a whole side exceeds the Move
+    // harness's per-test time budget.
 
     #[test]
-    /// The whole grid on the ask side: buffer occupancy x tree depth x price class,
-    /// with both entry paths into the window.
-    fun admission_grid_asks() { utils::run_grid(multicoin(), false) }
+    fun admission_grid_asks_empty_buffer() { utils::run_row(multicoin(), false, 0) }
 
     #[test]
-    /// The same grid on the bid side. Not redundant: the window reads `max_slice`
-    /// here where the ask side reads `min_slice`, and every comparison runs under
-    /// the opposite sense of `better`, so a swap between the two would pass on one
-    /// side and fail here.
-    fun admission_grid_bids() { utils::run_grid(multicoin(), true) }
+    fun admission_grid_asks_one_inline() { utils::run_row(multicoin(), false, 1) }
+
+    #[test]
+    fun admission_grid_asks_two_inline() { utils::run_row(multicoin(), false, 2) }
+
+    #[test]
+    fun admission_grid_asks_one_below_capacity() {
+        utils::run_row(multicoin(), false, hot_capacity() - 1)
+    }
+
+    #[test]
+    fun admission_grid_asks_at_capacity() { utils::run_row(multicoin(), false, hot_capacity()) }
+
+    // The bid side is not redundant: the window reads `max_slice` here where the ask
+    // side reads `min_slice`, and every comparison runs under the opposite sense of
+    // `better`, so a swap between the two would pass on one side and fail here.
+
+    #[test]
+    fun admission_grid_bids_empty_buffer() { utils::run_row(multicoin(), true, 0) }
+
+    #[test]
+    fun admission_grid_bids_one_inline() { utils::run_row(multicoin(), true, 1) }
+
+    #[test]
+    fun admission_grid_bids_two_inline() { utils::run_row(multicoin(), true, 2) }
+
+    #[test]
+    fun admission_grid_bids_one_below_capacity() {
+        utils::run_row(multicoin(), true, hot_capacity() - 1)
+    }
+
+    #[test]
+    fun admission_grid_bids_at_capacity() { utils::run_row(multicoin(), true, hot_capacity()) }
 
     // === Targeted properties the grid implies but does not name ===
 

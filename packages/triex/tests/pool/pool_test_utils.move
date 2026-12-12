@@ -13,7 +13,7 @@ module triex::pool_test_utils {
         book,
         coin_vault,
         constants,
-        fee_policy::{Self, FeePolicy},
+        fee_policy::{Self, FeePolicy, OperatorPayouts},
         fill::Fill,
         math,
         order::{Self, Order},
@@ -102,20 +102,27 @@ module triex::pool_test_utils {
         test.next_tx(OWNER);
         let mut policy = fee_policy::create_for_testing(test.ctx());
         let admin_cap = registry::get_admin_cap_for_testing(test.ctx());
+        // Published beside the policy, as `fee_policy::init` does: claims and
+        // the multicoin fee sweep read hub payout addresses from it. A hub
+        // adapter has to be pinned before multicoin pricing can be set up, so
+        // the fixture pins the stand-in `fee_policy::TestAdapter`.
+        let payouts = fee_policy::create_pinned_payouts_for_testing(&admin_cap, test.ctx());
 
-        seed_quote_classes<USDC>(&mut policy, &admin_cap, test);
-        seed_quote_classes<USDT>(&mut policy, &admin_cap, test);
-        seed_quote_classes<SUI>(&mut policy, &admin_cap, test);
-        seed_quote_classes<CRED>(&mut policy, &admin_cap, test);
-        seed_quote_classes<SPAM>(&mut policy, &admin_cap, test);
+        seed_quote_classes<USDC>(&mut policy, &payouts, &admin_cap, test);
+        seed_quote_classes<USDT>(&mut policy, &payouts, &admin_cap, test);
+        seed_quote_classes<SUI>(&mut policy, &payouts, &admin_cap, test);
+        seed_quote_classes<CRED>(&mut policy, &payouts, &admin_cap, test);
+        seed_quote_classes<SPAM>(&mut policy, &payouts, &admin_cap, test);
 
         fee_policy::share_for_testing(policy);
+        fee_policy::share_payouts_for_testing(payouts);
         destroy(admin_cap);
     }
 
     #[test_only]
     fun seed_quote_classes<QuoteAsset>(
         policy: &mut FeePolicy,
+        payouts: &OperatorPayouts,
         admin_cap: &TriexAdminCap,
         test: &mut Scenario,
     ) {
@@ -125,6 +132,7 @@ module triex::pool_test_utils {
             vector[DEFAULT_TAKER_FEE],
             vector[DEFAULT_MAKER_FEE],
             DEFAULT_CANCEL_RETENTION_BPS,
+            constants::max_price_sig_figs(),
             admin_cap,
             test.ctx(),
         );
@@ -135,10 +143,15 @@ module triex::pool_test_utils {
             vector[DEFAULT_TAKER_FEE_MULTICOIN],
             vector[DEFAULT_MAKER_FEE_MULTICOIN],
             DEFAULT_CANCEL_RETENTION_BPS,
+            constants::max_price_sig_figs(),
             admin_cap,
             test.ctx(),
         );
-        policy.set_multicoin_default_class<QuoteAsset>(multicoin_class<QuoteAsset>(), admin_cap);
+        policy.set_multicoin_default_class<QuoteAsset>(
+            payouts,
+            multicoin_class<QuoteAsset>(),
+            admin_cap,
+        );
     }
 
     #[test_only]
@@ -330,10 +343,10 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             let reserve_before = pool.quote_fee_reserve_balance();
-            let policy = test.take_shared<FeePolicy>();
             let order_info = pool.place_limit_order_with_quote_fees(
                 &policy,
                 &mut trading_account,
@@ -420,13 +433,13 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             // Alice's locked maker fee reached the reserve at placement
             let reserve_before = pool.quote_fee_reserve_balance();
             assert!(reserve_before == locked_maker_fee, 0);
 
-            let policy = test.take_shared<FeePolicy>();
             let order_info = pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -514,10 +527,10 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             let reserve_before = pool.quote_fee_reserve_balance();
-            let policy = test.take_shared<FeePolicy>();
             let order_info = pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -835,9 +848,9 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
-
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
+
             let order_info = pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -959,13 +972,14 @@ module triex::pool_test_utils {
         // Alice cancels the unfilled remainder; 80% of the escrow on it leaves the
         // reserve back to her, the rest becomes revenue.
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(
                 &mut trading_account,
                 &trade_proof,
@@ -977,6 +991,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(ALICE);
         {
@@ -1064,18 +1079,20 @@ module triex::pool_test_utils {
 
         // Cancelling the ask releases no escrow.
         test.next_tx(BOB);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, bob_order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(ALICE);
         {
@@ -1141,13 +1158,14 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.modify_order(
                 &mut trading_account,
                 &trade_proof,
@@ -1160,6 +1178,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(ALICE);
         {
@@ -1560,9 +1579,9 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
-
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
+
             let order_info = pool.place_limit_order_with_quote_fees(
                 &policy,
                 &mut trading_account,
@@ -2529,20 +2548,17 @@ module triex::pool_test_utils {
             let trade_proof;
 
             let is_owner = trading_account.owner() == trader;
+            let policy = test.take_shared<FeePolicy>();
             if (is_owner) {
-                trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+                trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             } else {
                 let trade_cap = test.take_from_sender<TradeCap>();
                 trade_proof =
-                    trading_account.generate_proof_as_trader(
-                        &trade_cap,
-                        test.ctx(),
-                    );
+                    trading_account.generate_proof_as_trader(&policy, &trade_cap, test.ctx());
                 test.return_to_sender(trade_cap);
             };
 
             // Place order in pool
-            let policy = test.take_shared<FeePolicy>();
             let order_info = pool.place_limit_order<BaseAsset, QuoteAsset>(
                 &policy,
                 &mut trading_account,
@@ -2585,10 +2601,10 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             // Place order in pool
-            let policy = test.take_shared<FeePolicy>();
             let order_info = pool.place_market_order<BaseAsset, QuoteAsset>(
                 &policy,
                 &mut trading_account,
@@ -2618,6 +2634,7 @@ module triex::pool_test_utils {
         test: &mut Scenario,
     ) {
         test.next_tx(sender);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<BaseAsset, QuoteAsset>>(
                 pool_id,
@@ -2626,7 +2643,7 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             pool.cancel_order<BaseAsset, QuoteAsset>(
                 &mut trading_account,
@@ -2638,7 +2655,8 @@ module triex::pool_test_utils {
             return_shared(pool);
             return_shared(clock);
             return_shared(trading_account);
-        }
+        };
+        return_shared(policy);
     }
 
     #[test_only]
@@ -2662,6 +2680,7 @@ module triex::pool_test_utils {
         test: &mut Scenario,
     ) {
         test.next_tx(sender);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<BaseAsset, QuoteAsset>>(
                 pool_id,
@@ -2671,6 +2690,7 @@ module triex::pool_test_utils {
             );
             let trade_cap = test.take_from_sender<TradeCap>();
             let trade_proof = trading_account.generate_proof_as_trader(
+                &policy,
                 &trade_cap,
                 test.ctx(),
             );
@@ -2689,7 +2709,8 @@ module triex::pool_test_utils {
             return_shared(pool);
             return_shared(trading_account);
             return_shared(clock);
-        }
+        };
+        return_shared(policy);
     }
 
     fun test_place_order_edge_price(quantity: u64, price: u64) {
@@ -5957,6 +5978,7 @@ module triex::pool_test_utils {
         test: &mut Scenario,
     ) {
         test.next_tx(sender);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<BaseAsset, QuoteAsset>>(
                 pool_id,
@@ -5965,7 +5987,7 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             pool.cancel_orders<BaseAsset, QuoteAsset>(
                 &mut trading_account,
@@ -5977,7 +5999,8 @@ module triex::pool_test_utils {
             return_shared(pool);
             return_shared(clock);
             return_shared(trading_account);
-        }
+        };
+        return_shared(policy);
     }
 
     public(package) fun cancel_all_orders<BaseAsset, QuoteAsset>(
@@ -5987,6 +6010,7 @@ module triex::pool_test_utils {
         test: &mut Scenario,
     ) {
         test.next_tx(owner);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<BaseAsset, QuoteAsset>>(
                 pool_id,
@@ -5995,7 +6019,7 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
 
             pool.cancel_all_orders<BaseAsset, QuoteAsset>(
                 &mut trading_account,
@@ -6006,7 +6030,8 @@ module triex::pool_test_utils {
             return_shared(pool);
             return_shared(clock);
             return_shared(trading_account);
-        }
+        };
+        return_shared(policy);
     }
 
     fun share_clock(test: &mut Scenario) {
@@ -6286,18 +6311,20 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Round trip cost Alice exactly the retention, nothing else.
@@ -6381,18 +6408,20 @@ module triex::pool_test_utils {
         );
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(OWNER);
         {
@@ -6461,13 +6490,14 @@ module triex::pool_test_utils {
         let balance_before = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
 
         test.next_tx(ALICE);
+        let gate = fee_policy::gate_for_testing(test.ctx());
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&gate, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
@@ -6518,7 +6548,7 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&gate, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, new_order_id, &clock, test.ctx());
 
             // 100% retention: nothing to unlock, so no refund event at all.
@@ -6529,6 +6559,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        destroy(gate);
 
         let after_second_cancel = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Principal back, escrow entirely forfeited under the new policy.
@@ -6581,13 +6612,14 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
 
             let refunds = event::events_by_type<vault::PoolFeesRefunded>();
@@ -6603,6 +6635,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Exactly whole: the round trip cost nothing but gas.
@@ -6671,16 +6704,18 @@ module triex::pool_test_utils {
 
         // The refund lands in settled balances, which Alice withdraws.
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.withdraw_settled_amounts(&mut trading_account, &trade_proof);
             return_shared(trading_account);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Expiring cost Alice the same 0.36 a cancel would have.
@@ -6735,13 +6770,14 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
 
             let refunds = event::events_by_type<vault::PoolFeesRefunded>();
@@ -6769,6 +6805,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         end(test);
     }
@@ -6831,8 +6868,8 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -6915,13 +6952,14 @@ module triex::pool_test_utils {
 
         // The refund must still be payable out of what the sweep could not touch.
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(
                 &mut trading_account,
                 &trade_proof,
@@ -6933,6 +6971,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(OWNER);
         {
@@ -7001,6 +7040,7 @@ module triex::pool_test_utils {
         // each one rather than only at the end.
         let steps = vector[71, 53, 29, 11];
         let mut i = 0;
+        let gate = fee_policy::gate_for_testing(test.ctx());
         while (i < steps.length()) {
             test.next_tx(ALICE);
             {
@@ -7009,7 +7049,7 @@ module triex::pool_test_utils {
                 let mut trading_account = test.take_shared_by_id<TradingAccount>(
                     trading_account_id_alice,
                 );
-                let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+                let trade_proof = trading_account.generate_proof_as_owner(&gate, test.ctx());
                 pool.modify_order(
                     &mut trading_account,
                     &trade_proof,
@@ -7033,12 +7073,13 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&gate, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        destroy(gate);
 
         test.next_tx(OWNER);
         {
@@ -7126,18 +7167,20 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         test.next_tx(OWNER);
         {
@@ -7228,8 +7271,8 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -7330,8 +7373,8 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_bob,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -7434,8 +7477,8 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
             let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.place_limit_order(
                 &policy,
                 &mut trading_account,
@@ -7542,13 +7585,14 @@ module triex::pool_test_utils {
 
         let total_refunded;
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_all_orders(&mut trading_account, &trade_proof, &clock, test.ctx());
 
             // One refund per bid; the ask escrowed nothing and contributes none.
@@ -7575,6 +7619,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Place three bids and an ask, then cancel the lot: Alice is out exactly
@@ -7642,13 +7687,14 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
 
             let refunds = event::events_by_type<vault::PoolFeesRefunded>();
@@ -7669,6 +7715,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // Alice paid 2 of 9 rather than the nominal 1.8 — dust rounds against the
@@ -7737,13 +7784,14 @@ module triex::pool_test_utils {
         let balance_before = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.modify_order(
                 &mut trading_account,
                 &trade_proof,
@@ -7776,6 +7824,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         let balance_after = asset_balance<USDC>(ALICE, trading_account_id_alice, &mut test);
         // The maker gets back the cancelled principal plus exactly 8 of the
@@ -7849,10 +7898,10 @@ module triex::pool_test_utils {
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let policy = test.take_shared<FeePolicy>();
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
 
-            let policy = test.take_shared<FeePolicy>();
             assert_eq!(pool.account_fee_turnover(&trading_account, test.ctx()), 0);
             assert_eq!(pool.account_fee_tier(&policy, &trading_account, test.ctx()), 0);
             return_shared(policy);
@@ -8515,6 +8564,7 @@ module triex::pool_test_utils {
         // retention rate it snapshotted — both from placement, not from the new
         // schedule. At 0.45% the escrow would have been 0.9 and the retention 0.18.
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
@@ -8523,7 +8573,7 @@ module triex::pool_test_utils {
             );
             assert!(pool.locked_maker_fees() == placement_escrow, 0);
 
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
 
             // Split through the production helper: the refund floors, so dust
@@ -8537,6 +8587,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         end(test);
     }
@@ -8764,13 +8815,14 @@ module triex::pool_test_utils {
         };
 
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.modify_order(
                 &mut trading_account,
                 &trade_proof,
@@ -8786,6 +8838,7 @@ module triex::pool_test_utils {
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         end(test);
     }
@@ -9156,7 +9209,9 @@ module triex::pool_test_utils {
         test.next_tx(trader);
         let mut pool = test.take_shared_by_id<Pool<BaseAsset, QuoteAsset>>(pool_id);
         let mut trading_account = test.take_shared_by_id<TradingAccount>(trading_account_id);
-        let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+        let policy = test.take_shared<FeePolicy>();
+        let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
+        return_shared(policy);
         pool.withdraw_settled_amounts(&mut trading_account, &trade_proof);
         return_shared(trading_account);
         return_shared(pool);
@@ -9427,18 +9482,20 @@ module triex::pool_test_utils {
 
         // Cancelling the unfilled remainder releases the last of the escrow.
         test.next_tx(ALICE);
+        let policy = test.take_shared<FeePolicy>();
         {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             let mut trading_account = test.take_shared_by_id<TradingAccount>(
                 trading_account_id_alice,
             );
-            let trade_proof = trading_account.generate_proof_as_owner(test.ctx());
+            let trade_proof = trading_account.generate_proof_as_owner(&policy, test.ctx());
             pool.cancel_order(&mut trading_account, &trade_proof, order_id, &clock, test.ctx());
             return_shared(trading_account);
             return_shared(clock);
             return_shared(pool);
         };
+        return_shared(policy);
 
         withdraw_settled<SUI, USDC>(ALICE, pool_id, trading_account_id_alice, &mut test);
         withdraw_settled<SUI, USDC>(BOB, pool_id, trading_account_id_bob, &mut test);
