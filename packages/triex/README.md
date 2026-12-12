@@ -111,7 +111,7 @@ the precision is always valid, since nothing is finer than one raw unit.
 
 Pools support two fee modes:
 
-- **CRED fees** — fees denominated in `CRED` (from the
+- **CRED fees** — fees denominated in [`CRED`](https://crednet.work/?utm_source=github&utm_medium=referral&utm_campaign=trinary-exchange&utm_content=triex-readme) (from the
   [`token`](https://github.com/loash-industries/cred) package), the protocol's neutral trading currency;
   `burn_cred` burns collected CRED. CRED is not a governance token — it is
   used only to pay fees and confers no voting or staking rights.
