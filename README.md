@@ -13,6 +13,7 @@ see [crednet.work](https://crednet.work/?utm_source=github&utm_medium=referral&u
 | `triex` | [`packages/triex/`](packages/triex/) | The core exchange: order book, matching engine, pools (Book / State / Vault), trading account, multi-coin pool, and admin controls. |
 | `triex_hub_operator_adapter` | [`packages/triex_hub_operator_adapter/`](packages/triex_hub_operator_adapter/) | The operator adapter `triex::fee_policy` pins, binding a multicoin collection's hub-share payout to its storage unit's owner. |
 | `warehouse_receipts` | [`packages/warehouse_receipts/`](packages/warehouse_receipts/) | Receipts for items held in a sealed world-contracts v1 vault entity, minted on deposit and burned on redeem. Imported from [`loash-industries/warehouse-receipts`](https://github.com/loash-industries/warehouse-receipts) branch `cycle-8` at `f713551`. |
+| `triex_token` | [`packages/triex_token/`](packages/triex_token/) | The `TRIEX` governance coin, modelled on Armature's `armature_token`: registered in Sui's coin registry, with the `TreasuryCap` and `MetadataCap` and an initial mint going to the publisher. Separate from CRED, the fee currency. |
 | `multicoin` | [`packages/multicoin/`](packages/multicoin/) | Multi-asset balances keyed by collection and asset id, used by the multicoin pools and by warehouse receipts. Imported from [`Algorithmic-Warfare/multicoin`](https://github.com/Algorithmic-Warfare/multicoin) at `2772c26`. |
 
 `triex` depends on the `token` package (the `CRED` coin) from [`loash-industries/cred`](https://github.com/loash-industries/cred)
