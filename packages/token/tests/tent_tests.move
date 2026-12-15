@@ -1,12 +1,12 @@
 #[test_only]
-module token::tent_tests {
+module tent::tent_tests {
     use std::unit_test::{assert_eq, destroy};
     use sui::{
         coin::{Self, Coin, TreasuryCap},
         coin_registry::{Currency, MetadataCap},
         test_scenario::{Self as ts, Scenario}
     };
-    use token::tent::{Self, TENT};
+    use tent::TENT::{Self as tent, TENT};
 
     const PUBLISHER: address = @0xA;
     const HOLDER: address = @0xB;
@@ -25,13 +25,13 @@ module token::tent_tests {
         let treasury = s.take_from_sender<TreasuryCap<TENT>>();
         let metadata = s.take_from_sender<MetadataCap<TENT>>();
         let minted = s.take_from_sender<Coin<TENT>>();
-        assert_eq!(tent::initial_supply(), 100_000 * 1_000_000_000);
+        assert_eq!(tent::initial_supply(), 100_000 * 1_000_000);
         assert_eq!(minted.value(), tent::initial_supply());
         assert_eq!(treasury.total_supply(), tent::initial_supply());
 
         let currency = ts::take_from_address<Currency<TENT>>(&s, COIN_REGISTRY);
         assert_eq!(currency.symbol(), b"TENT".to_string());
-        assert_eq!(currency.name(), b"Trinary Exchange Token".to_string());
+        assert_eq!(currency.name(), b"Trinary Exchange Network Token".to_string());
         assert_eq!(currency.symbol(), tent::symbol().to_string());
         assert_eq!(currency.name(), tent::name().to_string());
         assert_eq!(currency.decimals(), tent::decimals());
