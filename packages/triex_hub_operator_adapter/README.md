@@ -114,18 +114,27 @@ Per `OperatorPayouts` (the pin is permanent on it):
    depends on both (and on `multicoin`) by local path, so it links against
    whatever those packages' `Published.toml` record for the build env. The
    world-contracts pins in `Move.toml` must equal `warehouse_receipts`'.
-2. `sui client publish --build-env <env>`. Keep the `UpgradeCap`
-   it creates; the pin needs it. Do not upgrade the package first:
+2. `sui client publish --build-env <env>` (`ptu` or `live`). Keep the
+   `UpgradeCap` it creates; the pin needs it. Do not upgrade the package first:
    `HubAdapterWitness` is defined in its first version, and the pin refuses a
    cap upgraded past the version that defines the witness.
-3. Check `fee_policy::pinned_operator_adapter` is `none`, then the admin calls
+3. Check the published adapter's linkage before pinning. `ptu` and `live`
+   share a chain id until mainnet, so the toolchain cannot tell their records
+   apart, and the pin does not check linkage: an adapter linked against the
+   other env's triex or warehouse_receipts would pin, then abort on every
+   registration, for the life of this `OperatorPayouts`. Read the package
+   object (`sui client object <adapter package id> --json`) and confirm its
+   `linkage_table` maps triex and warehouse_receipts (by original id) to the
+   `published-at` ids this env's `OperatorPayouts` and `VaultRegistry` come
+   from.
+4. Check `fee_policy::pinned_operator_adapter` is `none`, then the admin calls
    `fee_policy::pin_operator_adapter<<ADAPTER>::hub_adapter::HubAdapterWitness>(operatorPayouts, adminCap, adapterUpgradeCap)`.
    One transaction pins the type, opens registration, and makes this package
    immutable by deleting its `UpgradeCap`; the same address must hold the
    admin cap and the adapter's `UpgradeCap`. Check that the
    `OperatorAdapterAuthorized` event names `HubAdapterWitness`.
-4. Only now run `fee_policy::bootstrap_quote` for each quote: it aborts with
-   `ENoPinnedAdapter` until step 3 has happened, so no multicoin pool can exist
+5. Only now run `fee_policy::bootstrap_quote` for each quote: it aborts with
+   `ENoPinnedAdapter` until step 4 has happened, so no multicoin pool can exist
    before the pin.
 
 When a cycle fresh-publishes triex (new `OperatorPayouts`), republish this package

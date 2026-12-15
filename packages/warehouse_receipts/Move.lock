@@ -4,68 +4,110 @@
 [move]
 version = 4
 
-[pinned.dev.MoveStdlib]
+[pinned.live.MoveStdlib]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
-use_environment = "dev"
+use_environment = "live"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
-[pinned.dev.MoveStdlib_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
-use_environment = "testnet_stillness"
-manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
-deps = {}
-
-[pinned.dev.Sui]
+[pinned.live.Sui]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
-use_environment = "dev"
-manifest_digest = "EA4322ACAE0C2B0A69CD8FC8EF734EB455BDC48311D529D9687CECBE1B3F6C68"
+use_environment = "live"
+manifest_digest = "060062A11B4025A404EC38D707C26DA529688ECBF6E36D1146D40988B7117A76"
 deps = { MoveStdlib = "MoveStdlib" }
 
-[pinned.dev.Sui_1]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
-use_environment = "testnet_stillness"
-manifest_digest = "38D8855849DF7CA0FAD3B9510DD9EC3755149F5B283E45CA6547194ADFF90D73"
-deps = { MoveStdlib = "MoveStdlib_1" }
-
-[pinned.dev.core]
-source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/core", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
-use_environment = "dev"
-manifest_digest = "D57897BC535122CD3CB949AFE1637D27C48ECACE7AA4A38C0E6217E4903C5510"
+[pinned.live.core]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/core", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "live"
+manifest_digest = "584BC37CD6D2D4CB7189F1516D9ADCE04F9E5700FD1DBAE1D39DACA8A767D2FD"
 deps = { std = "MoveStdlib", sui = "Sui" }
 
-[pinned.dev.creation]
-source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/creation", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
-use_environment = "dev"
-manifest_digest = "C9F5662B88EC27D4EDC3A17419B2DD98AA33F04F755FC7BC996546A84D83EA2F"
+[pinned.live.creation]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/creation", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "live"
+manifest_digest = "0CACBC94334FFC6B800725EAC6CD04F03994B9F5DA6D61930B39A6D793904823"
 deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
 
-[pinned.dev.inventory]
-source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/inventory", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
-use_environment = "dev"
-manifest_digest = "854C1D2511E8A5AFE3AB9C0A3B9DE317BC309CE3E8367929F1E7A703C4DFF7E4"
+[pinned.live.inventory]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/inventory", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "live"
+manifest_digest = "BFB17B899152A2AD71E06F1532FD7BBA1A5FA62E4E3385A852CDA875599F27E6"
 deps = { core = "core", creation = "creation", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }
 
-[pinned.dev.multicoin]
+[pinned.live.multicoin]
 source = { local = "../multicoin" }
-use_environment = "testnet_stillness"
-manifest_digest = "F9E9049D3BBD97DDD059B97AA23436FCF53B91042015F80D4B5593407FD6A1F8"
-deps = { Sui = "Sui_1" }
+use_environment = "live"
+manifest_digest = "584BC37CD6D2D4CB7189F1516D9ADCE04F9E5700FD1DBAE1D39DACA8A767D2FD"
+deps = { std = "MoveStdlib", sui = "Sui" }
 
-[pinned.dev.power]
-source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/power", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
-use_environment = "dev"
-manifest_digest = "8EB777348D1D9A93D2A142E5F56163612E95BBA417F55DCF8E22C6D706DDA70D"
+[pinned.live.power]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/power", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "live"
+manifest_digest = "F94E0C0E1F3C7DCB4C9F2E1B12362D6147B8FBE995526958B9BD685F21DECD64"
 deps = { core = "core", creation = "creation", std = "MoveStdlib", sui = "Sui", variant = "variant" }
 
-[pinned.dev.variant]
-source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/variant", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
-use_environment = "dev"
-manifest_digest = "C9F5662B88EC27D4EDC3A17419B2DD98AA33F04F755FC7BC996546A84D83EA2F"
+[pinned.live.variant]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/variant", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "live"
+manifest_digest = "0CACBC94334FFC6B800725EAC6CD04F03994B9F5DA6D61930B39A6D793904823"
 deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
 
-[pinned.dev.warehouse_receipts]
+[pinned.live.warehouse_receipts]
 source = { root = true }
-use_environment = "dev"
-manifest_digest = "CC231358E7D3B65B7F89369E4F7C4098FC012DB4E4A543B5379D6B4C12BC5535"
+use_environment = "live"
+manifest_digest = "A4CB5EB422D94B4B83B292F82D7DA4A467FC5689677A0E6A0C32F14921F750EA"
+deps = { core = "core", inventory = "inventory", multicoin = "multicoin", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
+[pinned.ptu.MoveStdlib]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "ptu"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.ptu.Sui]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "ptu"
+manifest_digest = "E04B4F4C7F47016AF4280DAE14BE91E113E3211F2835DFAC6DBF85109893DBCB"
+deps = { MoveStdlib = "MoveStdlib" }
+
+[pinned.ptu.core]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/core", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "ptu"
+manifest_digest = "AFAAFE608A0173ED295929513261DB6A6BBE53BAC6333876AC44F60B913AC087"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.ptu.creation]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/creation", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "ptu"
+manifest_digest = "6FC71BF0CFE74E699F0C2F2238709F4198407165319CA25D62B694B8440AC7BF"
+deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.ptu.inventory]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/inventory", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "ptu"
+manifest_digest = "153C1A021CA656673CBB7FEC5835EB3F8CF839FFF6A5B4833FE6FCCF4446E6A0"
+deps = { core = "core", creation = "creation", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
+[pinned.ptu.multicoin]
+source = { local = "../multicoin" }
+use_environment = "ptu"
+manifest_digest = "AFAAFE608A0173ED295929513261DB6A6BBE53BAC6333876AC44F60B913AC087"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.ptu.power]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/power", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "ptu"
+manifest_digest = "C36005562510A05F6DAA94CA9A78DADC6A729E5C6E36E1ADD7C1A46605304E50"
+deps = { core = "core", creation = "creation", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
+[pinned.ptu.variant]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/variant", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+use_environment = "ptu"
+manifest_digest = "6FC71BF0CFE74E699F0C2F2238709F4198407165319CA25D62B694B8440AC7BF"
+deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.ptu.warehouse_receipts]
+source = { root = true }
+use_environment = "ptu"
+manifest_digest = "51F723EAC48520F7D1ED7CDC0D2D8C1339273FAF4AB5668973E5949E3B7E18A0"
 deps = { core = "core", inventory = "inventory", multicoin = "multicoin", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }

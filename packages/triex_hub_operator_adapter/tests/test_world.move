@@ -239,7 +239,7 @@ module triex_hub_operator_adapter::test_world {
         let clock = clock::create_for_testing(sc.ctx());
         let mut e = claim(&mut registry, &acl, id, sc.ctx());
 
-        let mut req = power_grid::install(&mut e, &clock, sc.ctx());
+        let mut req = power_grid::install(&mut e, false, &clock, sc.ctx());
         admin_service::verify_admin(&mut req, &acl, sc.ctx());
         e.complete_request(req);
         let mut req = inv::install(
@@ -252,6 +252,7 @@ module triex_hub_operator_adapter::test_world {
             power_grid::firm(),
             0,
             0,
+            false,
             &clock,
             sc.ctx(),
         );
@@ -266,6 +267,7 @@ module triex_hub_operator_adapter::test_world {
             grid_scenario::mw(10),
             100_000_000_000,
             5_000_000_000,
+            false,
             &clock,
             sc.ctx(),
         );
@@ -277,6 +279,7 @@ module triex_hub_operator_adapter::test_world {
             option::none(),
             1_000 * grid_scenario::kg(),
             0,
+            false,
             &clock,
             sc.ctx(),
         );

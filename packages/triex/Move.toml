@@ -4,9 +4,9 @@ edition = "2024"
 version = "0.0.1"
 
 [dependencies]
-token = { git = "https://github.com/loash-industries/cred.git", subdir = "packages/token", rev = "d47fa27f686009151787e3d25c75462fd2ebe087" }
+token = { git = "https://github.com/loash-industries/cred.git", subdir = "packages/token", rev = "843539e3a08e33e55da0bdb4ae8cb808be86ed57" }
 multicoin = { local = "../multicoin" }
 
 [environments]
-localnet = "c7f5dcae"
-testnet_stillness = "4c78adac"
+ptu = "4c78adac"
+live = "4c78adac"  # testnet until mainnet launch; then "35834a8a"

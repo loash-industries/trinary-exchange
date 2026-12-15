@@ -94,7 +94,7 @@ fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
     let clock = clock::create_for_testing(scenario.ctx());
     let mut e = claim(&mut registry, &acl, id, scenario.ctx());
 
-    let mut req = power_grid::install(&mut e, &clock, scenario.ctx());
+    let mut req = power_grid::install(&mut e, false, &clock, scenario.ctx());
     admin_service::verify_admin(&mut req, &acl, scenario.ctx());
     e.complete_request(req);
     let mut req = inv::install(
@@ -107,6 +107,7 @@ fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
         power_grid::firm(),
         0,
         0,
+        false,
         &clock,
         scenario.ctx(),
     );
@@ -121,6 +122,7 @@ fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
         grid_scenario::mw(10),
         100_000_000_000,
         5_000_000_000,
+        false,
         &clock,
         scenario.ctx(),
     );
@@ -132,6 +134,7 @@ fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
         option::none(),
         1_000 * grid_scenario::kg(),
         0,
+        false,
         &clock,
         scenario.ctx(),
     );
