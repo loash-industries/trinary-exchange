@@ -2,6 +2,7 @@
 module triex::pool {
     use std::type_name;
     use sui::{
+        balance,
         clock::Clock,
         coin::{Self, Coin},
         coin_registry::Currency,
@@ -122,7 +123,7 @@ module triex::pool {
     /// off their `Currency` — must be at most `MAX_DECIMAL_GAP` apart. A coin
     /// still on legacy `CoinMetadata` gets its `Currency` through the
     /// permissionless `coin_registry::migrate_legacy_metadata`.
-    /// The creation fee is transferred to the treasury address.
+    /// The creation fee is sent to the treasury's address balance (`send_funds`).
     /// Returns the id of the pool created
     /// #ref:functions
     public fun create_permissionless_pool<BaseAsset, QuoteAsset>(
@@ -1098,22 +1099,28 @@ module triex::pool {
         inner.allowed_versions = allowed_versions;
     }
 
-    /// Withdraw accumulated quote fees into a Coin for treasury custody
+    /// Sweep `amount` of earned quote fees to the treasury.
+    ///
+    /// The fees land in `Registry.treasury_address()`'s address balance
+    /// (`send_funds`) rather than coming back to the caller as a `Coin`: the
+    /// destination is configuration, not the cap holder's choice, and no coin
+    /// object is minted. `PoolFeesWithdrawn` records the sweep.
     public fun withdraw_pool_fees<BaseAsset, QuoteAsset>(
         self: &mut Pool<BaseAsset, QuoteAsset>,
+        registry: &Registry,
         _cap: &TriexAdminCap,
         amount: u64,
         clock: &Clock,
-        ctx: &mut TxContext,
-    ): Coin<QuoteAsset> {
+    ) {
         let pool_inner = self.load_inner_mut();
-        let fee_coin = pool_inner.vault.withdraw_quote_fees(amount, ctx);
+        let fees = pool_inner.vault.withdraw_quote_fees_balance(amount);
         vault::emit_pool_fees_withdrawn<QuoteAsset>(
             pool_inner.pool_id,
             amount,
             clock.timestamp_ms(),
         );
-        fee_coin
+        if (fees.value() == 0) fees.destroy_zero()
+        else balance::send_funds(fees, registry.treasury_address());
     }
 
     // // #feat:ewma
@@ -1614,7 +1621,11 @@ module triex::pool {
         });
         fee_policy::emit_pool_fee_class_set(pool_id, fee_class);
 
-        transfer::public_transfer(creation_fee, treasury_address);
+        // Into the treasury's address balance rather than as a new `Coin`
+        // object, like every other payout to the treasury. The admin paths
+        // pass a zero fee, which is destroyed rather than delivered.
+        if (creation_fee.value() == 0) creation_fee.destroy_zero()
+        else balance::send_funds(creation_fee.into_balance(), treasury_address);
         transfer::share_object(pool);
 
         pool_id

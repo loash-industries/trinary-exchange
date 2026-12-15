@@ -6,7 +6,7 @@ module triex::pool_coverage_tests {
         coin::{Self, Coin, mint_for_testing},
         coin_registry::Currency,
         sui::SUI,
-        test_scenario::{Scenario, begin, end, return_shared}
+        test_scenario::{Self, Scenario, begin, end, return_shared}
     };
     use token::cred::CRED;
     use triex::{
@@ -121,9 +121,8 @@ module triex::pool_coverage_tests {
         assert_eq!(pool.pool_fee_class(), 0);
         assert!(pool.registered_pool());
         return_shared(pool);
-        let fee = test.take_from_address<Coin<CRED>>(OWNER);
-        assert_eq!(fee.value(), constants::pool_creation_fee());
-        destroy(fee);
+        // The fee goes to the treasury's address balance: no `Coin` is minted.
+        assert!(!test_scenario::has_most_recent_for_address<Coin<CRED>>(OWNER));
         end(test);
     }
 

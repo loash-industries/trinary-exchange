@@ -34,7 +34,7 @@ Every admin entry point takes it as a read-only reference (`_cap:
 
 | Function | What the operator can do |
 |---|---|
-| `set_treasury_address` | Redirect where pool-creation fees are sent. Defaults to the publisher. |
+| `set_treasury_address` | Redirect where pool-creation fees and swept trading fees are sent (to that address's balance, via `send_funds`). Defaults to the publisher. |
 | `enable_version` / `disable_version` | Not callable here any more: the registry's allowed-version set changes only through the `fee_policy` functions of the same name (below), which change `FeePolicy`'s copy in the same call. |
 | `add_approved_quote` / `remove_approved_quote` | Manage the approved quote-currency list. Adding enforces a minimum-decimals check on the coin metadata so fee precision stays meaningful (an unchecked variant exists but is `#[test_only]`). |
 | `init_trading_account_map` | One-time creation of the owner → trading-account-IDs table on the registry. Idempotent. |
@@ -47,7 +47,7 @@ Every admin entry point takes it as a read-only reference (`_cap:
 | `stage_pool_fee_class` / `apply_pool_fee_class` | Move a pool to another pricing class, in two steps. `stage_pool_fee_class` announces the move on the shared `FeePolicy` (`PoolFeeClassStaged`) and changes nothing; `apply_pool_fee_class` carries it out, and aborts until the **next epoch** has arrived. This is the only per-pool fee operation: rates themselves live in `triex::fee_policy` (below). A resting order keeps the rates it snapshotted at placement, so a move never re-prices it. |
 | `unregister_pool_admin` | Unregister a pool from the registry so the trading pair can be redeployed. The pool object itself keeps operating for existing state, but is marked unregistered. |
 | `update_allowed_versions` | Sync a pool's allowed-versions set from the registry. Note: a permissionless equivalent, `update_pool_allowed_versions`, exists, so this is not an exclusive power. |
-| `withdraw_pool_fees` | **Withdraw earned quote-denominated trading fees** from the pool vault into a `Coin<QuoteAsset>` for treasury custody. This is the operator's revenue-collection path. Capped at `withdrawable_pool_fees()` — the reserve minus `locked_maker_fees()`, the escrow backing open bid orders — so a sweep can never spend a maker's refundable fee (`EFeesLocked`). Emits a `PoolFeesWithdrawn` event. |
+| `withdraw_pool_fees` | **Sweep earned quote-denominated trading fees** from the pool vault to the treasury: the amount lands in `treasury_address`'s address balance (`send_funds`), never in a coin returned to the cap holder. This is the operator's revenue-collection path. Capped at `withdrawable_pool_fees()` — the reserve minus `locked_maker_fees()`, the escrow backing open bid orders — so a sweep can never spend a maker's refundable fee (`EFeesLocked`). Emits a `PoolFeesWithdrawn` event. |
 
 Disabled (commented-out) admin features that may return in future versions:
 EWMA volatility controls (`enable_ewma_state`, `set_ewma_params`). Pools have no

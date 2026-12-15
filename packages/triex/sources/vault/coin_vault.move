@@ -379,10 +379,18 @@ module triex::coin_vault {
         amount: u64,
         ctx: &mut TxContext,
     ): Coin<QuoteAsset> {
+        coin::from_balance(self.withdraw_quote_fees_balance(amount), ctx)
+    }
+
+    /// `withdraw_quote_fees` without minting a coin, for payouts delivered with
+    /// `balance::send_funds`.
+    public(package) fun withdraw_quote_fees_balance<BaseAsset, QuoteAsset>(
+        self: &mut Vault<BaseAsset, QuoteAsset>,
+        amount: u64,
+    ): Balance<QuoteAsset> {
         assert!(self.quote_fee_reserve.value() >= amount, EInsufficientFeeReserve);
         // Escrow backing open bid orders is not revenue and cannot be swept.
         assert!(amount <= self.withdrawable_quote_fees(), EFeesLocked);
-        let fee_balance = self.quote_fee_reserve.split(amount);
-        coin::from_balance(fee_balance, ctx)
+        self.quote_fee_reserve.split(amount)
     }
 }
