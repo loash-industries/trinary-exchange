@@ -2589,7 +2589,7 @@ module triex::integration_multicoin_pool_order_management_tests {
             assert!(sweepable == reserve_before - owed, 4);
 
             let registry = test.take_shared<Registry>();
-            pool.withdraw_pool_fees(&payouts, &registry, &admin_cap, sweepable, &clock);
+            pool.withdraw_pool_fees(&payouts, &registry, &admin_cap, sweepable, &clock, test.ctx());
             // The operator's cut stays in the reserve: no beneficiary is
             // registered yet, so the sweep has nobody to pay it to and must not
             // take it itself.

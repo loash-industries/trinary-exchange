@@ -1114,6 +1114,9 @@ module triex::pool {
         _cap: &TriexAdminCap,
         amount: u64,
         clock: &Clock,
+        // Unused today; kept so a later upgrade can read the sender or mint
+        // without changing this public signature.
+        _ctx: &mut TxContext,
     ) {
         let pool_inner = self.load_inner_mut();
         let fees = pool_inner.vault.withdraw_quote_fees_balance(amount);

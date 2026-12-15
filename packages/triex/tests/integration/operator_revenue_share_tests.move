@@ -561,7 +561,7 @@ module triex::integration_hub_revenue_share_tests {
             let remainder = pool.withdrawable_pool_fees();
             assert!(share > 0);
 
-            pool.withdraw_pool_fees(&payouts, &triex_reg, &cap, remainder, &clock);
+            pool.withdraw_pool_fees(&payouts, &triex_reg, &cap, remainder, &clock, test.ctx());
             assert!(pool.operator_owed() == 0);
             assert!(pool.quote_fee_reserve_balance() == 0);
             // The operator was paid in the same transaction, and the remainder
