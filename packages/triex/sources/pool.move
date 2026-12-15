@@ -1102,9 +1102,12 @@ module triex::pool {
     /// Sweep `amount` of earned quote fees to the treasury.
     ///
     /// The fees land in `Registry.treasury_address()`'s address balance
-    /// (`send_funds`) rather than coming back to the caller as a `Coin`: the
-    /// destination is configuration, not the cap holder's choice, and no coin
-    /// object is minted. `PoolFeesWithdrawn` records the sweep.
+    /// (`send_funds`) rather than coming back to the caller as a `Coin`, and no
+    /// coin object is minted. `PoolFeesWithdrawn` records the sweep.
+    ///
+    /// This is not a guard against a compromised `TriexAdminCap`: the same cap
+    /// can call `registry::set_treasury_address` first. A redirect emits
+    /// `TreasuryAddressSet`, which is what to watch.
     public fun withdraw_pool_fees<BaseAsset, QuoteAsset>(
         self: &mut Pool<BaseAsset, QuoteAsset>,
         registry: &Registry,

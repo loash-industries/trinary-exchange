@@ -1076,6 +1076,9 @@ module triex::multicoin_pool {
     ///
     /// Both legs land in address balances (`send_funds`): the treasury's at
     /// `Registry.treasury_address()`, not a `Coin` returned to the cap holder.
+    /// This is not a guard against a compromised `TriexAdminCap`, which can
+    /// call `registry::set_treasury_address` first; a redirect emits
+    /// `TreasuryAddressSet`.
     ///
     /// The hub leg comes first: if `operator_owed > 0` and a beneficiary is
     /// configured, it is paid before the treasury takes anything, so a sweep by
