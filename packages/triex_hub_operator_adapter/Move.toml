@@ -4,28 +4,31 @@ edition = "2024"
 version = "0.0.1"
 
 # triex_hub_operator_adapter — the operator adapter `triex::fee_policy` pins with
-# `set_operator_adapter`. It binds a multicoin collection's hub-share payout
-# address to the owner of the storage unit behind that collection: the caller
-# presents the storage unit's `OwnerCap` and its warehouse_receipts
-# `VaultConfig`, and only then is the witness minted.
+# `pin_operator_adapter`. It binds a multicoin collection's hub-share payout
+# address to the holder of the warehouse_receipts `OperatorCap` for the vault
+# that custodies that collection: the caller presents the vault's `VaultConfig`
+# and its `OperatorCap`, and only then is the witness minted.
 #
-# Every dep must resolve to the same on-chain packages triex and
-# warehouse_receipts were published against: multicoin 2772c26 (`../multicoin`
-# is that same source), world d33ff23 (testnet_stillness). The adapter pinned on
-# a FeePolicy is permanent and only accepts the types it was linked against:
-# republish (and pin) it with each fresh triex publish. Republishing world or
-# warehouse_receipts alone strands new storage units until triex is republished
-# too.
+# Cycle 8: triex, warehouse_receipts and multicoin are the in-repo packages, so
+# the adapter links against exactly what this repo publishes. The adapter's own
+# code names no world module; the world-contracts packages below are here for
+# the test world (transitive packages are not in scope, and the manifest format
+# has no dev-dependencies). Keep their rev identical to
+# ../warehouse_receipts/Move.toml, or resolution fails.
+#
+# The adapter pinned on an `OperatorPayouts` is permanent and only accepts the
+# types it was linked against: republish (and pin) it with each fresh triex
+# publish. Republishing warehouse_receipts alone
+# strands new vaults until triex is republished too.
 [dependencies]
 triex = { local = "../triex" }
-world = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/world", rev = "d33ff232bd3878e8f9ad0721e18564b21facc925", override = true }
-multicoin = { local = "../multicoin", override = true }
-# Stays a git pin, not `../warehouse_receipts`: the in-repo copy is the cycle-8
-# port (world v1), while this adapter is still built against cycle-7 world.
-# fe73b95 = warehouse_receipts v2 on testnet_stillness (`receipt::new_vault` /
-# `PendingVault`, loash-industries/warehouse-receipts#1): published-at 0xcfd8ce37…,
-# original-id 0x134dfa96….
-warehouse_receipts = { git = "https://github.com/loash-industries/warehouse-receipts.git", subdir = "packages/contracts", rev = "fe73b95a753d440ae3944b71217fb39a07cecac2", override = true }
+warehouse_receipts = { local = "../warehouse_receipts" }
+multicoin = { local = "../multicoin" }
+core = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/core", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+inventory = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/inventory", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+power = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/power", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
+variant = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/variant", rev = "0e7d048fb1e0d8ab1ac243809005a6dbc879dafd" }
 
 [environments]
-testnet_stillness = "4c78adac"
+ptu = "4c78adac"
+live = "4c78adac"  # testnet until mainnet launch; then "35834a8a"

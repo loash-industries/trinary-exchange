@@ -4,20 +4,38 @@
 [move]
 version = 4
 
-[pinned.testnet.MoveStdlib]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "68dc1b8f36b2dca183046c7f65c00c2d8509ac17" }
-use_environment = "testnet"
+[pinned.live.MoveStdlib]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "live"
 manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
 deps = {}
 
-[pinned.testnet.Sui]
-source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "68dc1b8f36b2dca183046c7f65c00c2d8509ac17" }
-use_environment = "testnet"
-manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
+[pinned.live.Sui]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "live"
+manifest_digest = "060062A11B4025A404EC38D707C26DA529688ECBF6E36D1146D40988B7117A76"
 deps = { MoveStdlib = "MoveStdlib" }
 
-[pinned.testnet.multicoin]
+[pinned.live.multicoin]
 source = { root = true }
-use_environment = "testnet"
-manifest_digest = "0532D72C4F42A4472D331C54E2F8FB1595A305815D58568D26C6F8A4AC9BBFCE"
-deps = { Sui = "Sui" }
+use_environment = "live"
+manifest_digest = "584BC37CD6D2D4CB7189F1516D9ADCE04F9E5700FD1DBAE1D39DACA8A767D2FD"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.ptu.MoveStdlib]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "ptu"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.ptu.Sui]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
+use_environment = "ptu"
+manifest_digest = "E04B4F4C7F47016AF4280DAE14BE91E113E3211F2835DFAC6DBF85109893DBCB"
+deps = { MoveStdlib = "MoveStdlib" }
+
+[pinned.ptu.multicoin]
+source = { root = true }
+use_environment = "ptu"
+manifest_digest = "AFAAFE608A0173ED295929513261DB6A6BBE53BAC6333876AC44F60B913AC087"
+deps = { std = "MoveStdlib", sui = "Sui" }

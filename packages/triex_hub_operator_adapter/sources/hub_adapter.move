@@ -7,80 +7,74 @@
 /// pinned with `pin_operator_adapter`. The witness proves nothing by itself —
 /// Triex cannot read a payload off it — so the binding between the collection
 /// and the person writing is checked here, on every write, before
-/// `HubAdapterWitness` is minted:
+/// `HubAdapterWitness` is minted: the caller's warehouse_receipts
+/// `OperatorCap` is the one `receipt::create_vault` issued for the
+/// `VaultConfig` that custodies the collection.
 ///
-/// - the `VaultConfig` is the warehouse_receipts config for the collection, and
-///   it names the storage unit it was initialized for (vault creation is itself
-///   `OwnerCap`-gated, so the pair cannot be forged);
-/// - the `StorageUnit` passed is that storage unit;
-/// - the caller's `OwnerCap<StorageUnit>` is *the* cap the storage unit
-///   records (`owner_cap_id`), not merely one authorized for it — world lets an
-///   AdminACL sponsor mint further caps for any object, and those must not be
-///   able to re-point a hub's revenue.
+/// Cycle 8: the world entity's owner `AccessCap` is parked on the
+/// `VaultConfig` for good when the vault is created, so nobody holds a
+/// structure cap for a vault hub any more. The `OperatorCap` is what stands
+/// for "runs this hub": warehouse_receipts mints exactly one per vault, in
+/// `create_vault`, and has no other constructor.
 ///
 /// `collection_id` is read off the config rather than taken as an argument, so
-/// there is no way to present one storage unit's cap and write another
+/// there is no way to present one vault's operator cap and write another
 /// collection's mapping.
 ///
 /// The cap holder chooses the payout address — themselves, a partner, an
 /// armature `TreasuryVault` — and can re-point it at any time. Rotation is what
-/// keeps the payee under the *current* owner's control: an `OwnerCap` is
-/// transferable, and after a sale the old owner can no longer write while the
-/// new one can. The mapping does not follow the cap by itself, and accrued
-/// `operator_owed` follows the mapping at claim time, so a clean hand-over is
-/// one PTB by the seller: borrow the cap → `update_operator(buyer's address)` →
-/// `access::transfer_owner_cap_with_receipt`. A seller who wants the backlog
+/// keeps the payee under the *current* operator's control: an `OperatorCap` is
+/// `store`, so it can be transferred or sold, and afterwards the old holder can
+/// no longer write while the new one can. The mapping does not follow the cap
+/// by itself, and accrued `operator_owed` follows the mapping at claim time, so
+/// a clean hand-over is one PTB by the seller: `update_operator(buyer's
+/// address)` → transfer the `OperatorCap`. A seller who wants the backlog
 /// claims every pool first.
 ///
-/// Every write emits an event carrying the storage unit, the vault config, the
-/// cap that authorized it and the signer, alongside `fee_policy`'s own
-/// `OperatorBeneficiaryRegistered` / `OperatorBeneficiaryChanged`, so a
+/// Every write emits an event carrying the world entity, the vault config, the
+/// operator cap that authorized it and the signer, alongside `fee_policy`'s
+/// own `OperatorBeneficiaryRegistered` / `OperatorBeneficiaryChanged`, so a
 /// collection's payout history and who authorized each step read off the
 /// event stream alone.
 ///
-/// Trust: the canonical-cap holder is the only *user* who can write, but these
+/// Trust: the `OperatorCap` holder is the only *user* who can write, but these
 /// parties can also re-point a hub, and the guarantee holds only as far as
 /// they are trusted:
 /// - nobody through this package's `UpgradeCap`: an upgrade could mint
 ///   `HubAdapterWitness` freely, so `fee_policy::pin_operator_adapter` takes
 ///   that cap and deletes it in the same transaction as the pin. A pinned
 ///   adapter is always immutable;
-/// - world AdminACL sponsors — `character::update_address` is sponsor-gated,
-///   so a sponsor can point the owner's character at itself, borrow the
-///   canonical cap and write. `verify_sponsor` accepts the gas sponsor, so a
-///   sponsoring service that co-signs arbitrary user PTBs extends this to them;
-/// - the warehouse_receipts and world `UpgradeCap`s — the binding rests on
-///   `VaultConfig.storage_unit_id` and `StorageUnit.owner_cap_id` never
-///   changing, which only their code guarantees.
+/// - the warehouse_receipts `UpgradeCap` — the binding rests on one
+///   `OperatorCap` per vault and on `OperatorCap.vault_id` never changing,
+///   which only its code guarantees.
 ///
-/// Dead end: every write needs the live `StorageUnit` and its canonical cap.
-/// Once world unanchors the storage unit or deletes the cap, the collection's
-/// payout address is frozen at its last value for good, and if the admin then
-/// destroys it, nobody can register again.
+/// World no longer appears here: a vault's collection stays registrable as
+/// long as its `OperatorCap` exists, whatever happens to the entity. The one
+/// dead end is losing the cap (sent to an address nobody controls, wrapped
+/// for good): the collection's payout address is then frozen at its last
+/// value, and if the admin destroys it, nobody can register again.
 ///
 /// Lifecycle: the pin lives on one `OperatorPayouts` for good, and it only
-/// accepts the world and warehouse_receipts types this package was linked
-/// against. An immutable adapter also keeps calling the `fee_policy` version it
-/// was linked against. So this package is published and pinned once per
+/// accepts the warehouse_receipts types this package was linked against. An
+/// immutable adapter also keeps calling the `fee_policy` version it was linked
+/// against. So this package is published and pinned once per
 /// `OperatorPayouts`; a cycle that fresh-publishes triex gets a new one, and
-/// this package is republished against it and pinned there. Fresh-publishing world or
-/// warehouse_receipts *without* a fresh triex leaves new storage units unable
-/// to register until triex itself is republished or upgraded.
+/// this package is republished against it and pinned there. Fresh-publishing
+/// warehouse_receipts *without* a fresh triex leaves new vaults unable to
+/// register until triex itself is republished or upgraded.
 module triex_hub_operator_adapter::hub_adapter {
     use sui::event;
     use triex::fee_policy::OperatorPayouts;
-    use warehouse_receipts::{receipt::PendingVault, vault::VaultConfig};
-    use world::{access::OwnerCap, storage_unit::StorageUnit};
+    use warehouse_receipts::{receipt::PendingVault, vault::{OperatorCap, VaultConfig}};
 
     // === Errors ===
-    const ENotStorageUnitOwner: u64 = 0;
+    const ENotVaultOperator: u64 = 0;
     const EAlreadyRegistered: u64 = 1;
-    const EStorageUnitMismatch: u64 = 2;
 
     // === Structs ===
 
     /// The witness `fee_policy::pin_operator_adapter` pins. Constructible only
-    /// in this module, and only after `assert_storage_unit_owner`.
+    /// in this module, and only after `assert_vault_operator`.
     public struct HubAdapterWitness has drop {}
 
     // === Events ===
@@ -89,19 +83,19 @@ module triex_hub_operator_adapter::hub_adapter {
     /// destroy.
     public struct HubOperatorRegistered has copy, drop {
         collection_id: ID,
-        storage_unit_id: ID,
+        entity_id: ID,
         vault_config_id: ID,
-        owner_cap_id: ID,
+        operator_cap_id: ID,
         beneficiary: address,
         registered_by: address,
     }
 
-    /// A registered payout address re-pointed by the storage unit's owner.
+    /// A registered payout address re-pointed by the vault's operator.
     public struct HubOperatorChanged has copy, drop {
         collection_id: ID,
-        storage_unit_id: ID,
+        entity_id: ID,
         vault_config_id: ID,
-        owner_cap_id: ID,
+        operator_cap_id: ID,
         previous: address,
         beneficiary: address,
         changed_by: address,
@@ -120,12 +114,11 @@ module triex_hub_operator_adapter::hub_adapter {
     public fun register_operator(
         payouts: &mut OperatorPayouts,
         vault_config: &VaultConfig,
-        storage_unit: &StorageUnit,
-        owner_cap: &OwnerCap<StorageUnit>,
+        operator: &OperatorCap,
         beneficiary: address,
         ctx: &mut TxContext,
     ) {
-        assert_storage_unit_owner(vault_config, storage_unit, owner_cap);
+        assert_vault_operator(vault_config, operator);
 
         let collection_id = vault_config.collection_id();
         assert!(payouts.operator_beneficiary(collection_id).is_none(), EAlreadyRegistered);
@@ -138,39 +131,31 @@ module triex_hub_operator_adapter::hub_adapter {
 
         event::emit(HubOperatorRegistered {
             collection_id,
-            storage_unit_id: vault_config.storage_unit_id(),
+            entity_id: vault_config.entity_id(),
             vault_config_id: object::id(vault_config),
-            owner_cap_id: object::id(owner_cap),
+            operator_cap_id: object::id(operator),
             beneficiary,
             registered_by: ctx.sender(),
         });
     }
 
     /// `register_operator` for a vault created earlier in the same PTB by
-    /// `warehouse_receipts::receipt::new_vault` and not yet shared — the
-    /// storage unit's first-time setup, in one transaction:
-    /// `new_vault` → `register_operator_for_new_vault` → `share_vault`.
+    /// `warehouse_receipts::receipt::create_vault` and not yet shared — the
+    /// hub's first-time setup, in one transaction:
+    /// `create_vault` → `register_operator_for_new_vault` → `share_vault`.
     public fun register_operator_for_new_vault(
         payouts: &mut OperatorPayouts,
         pending: &PendingVault,
-        storage_unit: &StorageUnit,
-        owner_cap: &OwnerCap<StorageUnit>,
+        operator: &OperatorCap,
         beneficiary: address,
         ctx: &mut TxContext,
     ) {
-        register_operator(
-            payouts,
-            pending.pending_vault_config(),
-            storage_unit,
-            owner_cap,
-            beneficiary,
-            ctx,
-        );
+        register_operator(payouts, pending.pending_vault_config(), operator, beneficiary, ctx);
     }
 
     /// Re-point the collection's payout address. Only the current holder of
-    /// the storage unit's `OwnerCap` can call it, so after the cap changes
-    /// hands the new owner — and only the new owner — can take over the payee.
+    /// the vault's `OperatorCap` can call it, so after the cap changes hands
+    /// the new holder — and only the new holder — can take over the payee.
     ///
     /// `fee_policy` aborts if nothing is registered (registration is
     /// `register_operator`). If `beneficiary` is already the payee the call is
@@ -179,12 +164,11 @@ module triex_hub_operator_adapter::hub_adapter {
     public fun update_operator(
         payouts: &mut OperatorPayouts,
         vault_config: &VaultConfig,
-        storage_unit: &StorageUnit,
-        owner_cap: &OwnerCap<StorageUnit>,
+        operator: &OperatorCap,
         beneficiary: address,
         ctx: &mut TxContext,
     ) {
-        assert_storage_unit_owner(vault_config, storage_unit, owner_cap);
+        assert_vault_operator(vault_config, operator);
 
         let collection_id = vault_config.collection_id();
         let previous = payouts.update_operator_beneficiary_with_witness(
@@ -196,9 +180,9 @@ module triex_hub_operator_adapter::hub_adapter {
 
         event::emit(HubOperatorChanged {
             collection_id,
-            storage_unit_id: vault_config.storage_unit_id(),
+            entity_id: vault_config.entity_id(),
             vault_config_id: object::id(vault_config),
-            owner_cap_id: object::id(owner_cap),
+            operator_cap_id: object::id(operator),
             previous,
             beneficiary,
             changed_by: ctx.sender(),
@@ -207,17 +191,11 @@ module triex_hub_operator_adapter::hub_adapter {
 
     // === Private Functions ===
 
-    /// The whole access-control surface: the storage unit is the one the
-    /// config was initialized for, and the cap is the one that storage unit
-    /// records as its owner's. The canonical cap is authorized for the storage
-    /// unit by construction, so no separate `is_authorized` check is needed.
-    fun assert_storage_unit_owner(
-        vault_config: &VaultConfig,
-        storage_unit: &StorageUnit,
-        owner_cap: &OwnerCap<StorageUnit>,
-    ) {
-        assert!(object::id(storage_unit) == vault_config.storage_unit_id(), EStorageUnitMismatch);
-        assert!(object::id(owner_cap) == storage_unit.owner_cap_id(), ENotStorageUnitOwner);
+    /// The whole access-control surface: the operator cap is the one issued
+    /// for this vault. (`vault::assert_operator` checks the same, under
+    /// warehouse_receipts' abort code; this keeps the adapter's own.)
+    fun assert_vault_operator(vault_config: &VaultConfig, operator: &OperatorCap) {
+        assert!(operator.operator_vault_id() == object::id(vault_config), ENotVaultOperator);
     }
 
     // === Test Functions ===
@@ -228,9 +206,9 @@ module triex_hub_operator_adapter::hub_adapter {
     ): (ID, ID, ID, ID, address, address) {
         (
             self.collection_id,
-            self.storage_unit_id,
+            self.entity_id,
             self.vault_config_id,
-            self.owner_cap_id,
+            self.operator_cap_id,
             self.beneficiary,
             self.registered_by,
         )
@@ -242,9 +220,9 @@ module triex_hub_operator_adapter::hub_adapter {
     ): (ID, ID, ID, ID, address, address, address) {
         (
             self.collection_id,
-            self.storage_unit_id,
+            self.entity_id,
             self.vault_config_id,
-            self.owner_cap_id,
+            self.operator_cap_id,
             self.previous,
             self.beneficiary,
             self.changed_by,
