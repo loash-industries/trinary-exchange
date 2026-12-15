@@ -5,6 +5,7 @@ module triex::registry {
         bag::{Self, Bag},
         coin,
         dynamic_field,
+        event,
         table::{Self, Table},
         vec_set::{Self, VecSet},
         versioned::{Self, Versioned}
@@ -46,6 +47,16 @@ module triex::registry {
         treasury_address: address,
     }
 
+    /// Emitted when `set_treasury_address` changes where pool-creation fees
+    /// and swept trading fees are paid. The same `TriexAdminCap` that sweeps
+    /// can redirect the treasury, so this is the record that lets indexers and
+    /// alerts catch a redirect before the next sweep.
+    public struct TreasuryAddressSet has copy, drop {
+        registry_id: ID,
+        old_address: address,
+        new_address: address,
+    }
+
     public struct PoolKey has copy, drop, store {
         base: TypeName,
         quote: TypeName,
@@ -84,15 +95,23 @@ module triex::registry {
     }
 
     // === Public Admin Functions ===
-    /// Sets the treasury address where the pool creation fees are sent
-    /// By default, the treasury address is the publisher of the triex package
+    /// Sets the treasury address where pool-creation fees and swept trading
+    /// fees are sent. By default, the treasury address is the publisher of the
+    /// triex package. Emits `TreasuryAddressSet`.
     public fun set_treasury_address(
         self: &mut Registry,
         treasury_address: address,
         _cap: &TriexAdminCap,
     ) {
-        let self = self.load_inner_mut();
-        self.treasury_address = treasury_address;
+        let registry_id = object::id(self);
+        let inner = self.load_inner_mut();
+        let old_address = inner.treasury_address;
+        inner.treasury_address = treasury_address;
+        event::emit(TreasuryAddressSet {
+            registry_id,
+            old_address,
+            new_address: treasury_address,
+        });
     }
 
     /// Enables a package version. Reached only through
@@ -443,6 +462,11 @@ module triex::registry {
     }
 
     // === Test Functions ===
+    #[test_only]
+    public fun treasury_address_set_parts(self: &TreasuryAddressSet): (ID, address, address) {
+        (self.registry_id, self.old_address, self.new_address)
+    }
+
     #[test_only]
     public fun test_registry(ctx: &mut TxContext): ID {
         let registry_inner = RegistryInner {

@@ -609,9 +609,10 @@ module triex::trading_halt_tests {
             let cap = registry::get_admin_cap_for_testing(test.ctx());
             let revenue = pool.withdrawable_pool_fees();
             assert!(revenue > 0);
-            let fees = pool.withdraw_pool_fees(&cap, revenue, &clock, test.ctx());
-            assert_eq!(fees.value(), revenue);
-            destroy(fees);
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &cap, revenue, &clock);
+            assert_eq!(pool.withdrawable_pool_fees(), 0);
+            return_shared(registry);
             destroy(cap);
             return_shared(clock);
             return_shared(pool);

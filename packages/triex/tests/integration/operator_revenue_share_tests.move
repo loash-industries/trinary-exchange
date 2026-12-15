@@ -554,27 +554,28 @@ module triex::integration_hub_revenue_share_tests {
             let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(pool_id);
             let payouts = test.take_shared<OperatorPayouts>();
             let clock = test.take_shared<Clock>();
+            let triex_reg = test.take_shared<Registry>();
             let cap = registry::get_admin_cap_for_testing(test.ctx());
 
             let share = pool.operator_owed();
             let remainder = pool.withdrawable_pool_fees();
             assert!(share > 0);
 
-            let swept = pool.withdraw_pool_fees(&payouts, &cap, remainder, &clock, test.ctx());
-            assert!(swept.value() == remainder);
+            pool.withdraw_pool_fees(&payouts, &triex_reg, &cap, remainder, &clock);
             assert!(pool.operator_owed() == 0);
             assert!(pool.quote_fee_reserve_balance() == 0);
-            // The operator was paid in the same transaction; the admin keeps
-            // the swept coin.
+            // The operator was paid in the same transaction, and the remainder
+            // went to the treasury, not to the admin who signed.
             assert_payout_events(pool_id, collection_id, share, remainder);
 
-            unit_test::destroy(swept);
             unit_test::destroy(cap);
+            return_shared(triex_reg);
             return_shared(clock);
             return_shared(payouts);
             return_shared(pool);
         };
-        assert!(!test_scenario::has_most_recent_for_address<Coin<USDC>>(OPERATOR));
+        assert_no_payout_coins(&mut test);
+        assert!(!test_scenario::has_most_recent_for_address<Coin<USDC>>(OWNER));
 
         unit_test::destroy(collection_cap);
         end(test);

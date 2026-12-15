@@ -1210,14 +1210,14 @@ module triex::pool_test_utils {
             let clock = test.take_shared<Clock>();
 
             assert!(pool.withdrawable_pool_fees() == unlocked, 0);
-            let fee_coin = pool.withdraw_pool_fees(&admin_cap, unlocked, &clock, test.ctx());
-            assert!(fee_coin.value() == unlocked, 1);
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, unlocked, &clock);
+            return_shared(registry);
             // The escrow survives the sweep, still backing Alice's open remainder.
             assert!(pool.quote_fee_reserve_balance() == still_locked, 2);
             assert!(pool.locked_maker_fees() == still_locked, 3);
             assert!(pool.withdrawable_pool_fees() == 0, 4);
 
-            destroy(fee_coin);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);
@@ -1239,9 +1239,10 @@ module triex::pool_test_utils {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
 
-            let fee_coin = pool.withdraw_pool_fees(&admin_cap, unlocked + 1, &clock, test.ctx());
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, unlocked + 1, &clock);
 
-            destroy(fee_coin);
+            return_shared(registry);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);
@@ -1440,9 +1441,10 @@ module triex::pool_test_utils {
             assert!(pool.withdrawable_pool_fees() == 0, 2);
 
             // Sweeping it aborts: escrow is not revenue.
-            let fee_coin = pool.withdraw_pool_fees(&admin_cap, reserve, &clock, test.ctx());
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, reserve, &clock);
 
-            destroy(fee_coin);
+            return_shared(registry);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);
@@ -1526,11 +1528,11 @@ module triex::pool_test_utils {
             assert!(reserve == locked_maker_fee + taker_fee, 3);
             assert!(pool.withdrawable_pool_fees() == reserve, 4);
 
-            let fee_coin = pool.withdraw_pool_fees(&admin_cap, reserve, &clock, test.ctx());
-            assert!(fee_coin.value() == reserve, 5);
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, reserve, &clock);
             assert!(pool.quote_fee_reserve_balance() == 0, 6);
 
-            destroy(fee_coin);
+            return_shared(registry);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);
@@ -1610,16 +1612,11 @@ module triex::pool_test_utils {
             let reserve_before = pool.quote_fee_reserve_balance();
             assert!(reserve_before > 0, 0);
             let clock = test.take_shared<Clock>();
-            let fee_coin = pool.withdraw_pool_fees(
-                &admin_cap,
-                reserve_before,
-                &clock,
-                test.ctx(),
-            );
-            assert!(fee_coin.value() == reserve_before, 1);
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, reserve_before, &clock);
             assert!(pool.quote_fee_reserve_balance() == 0, 2);
 
-            destroy(fee_coin);
+            return_shared(registry);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);
@@ -6940,11 +6937,12 @@ module triex::pool_test_utils {
             let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
             let clock = test.take_shared<Clock>();
             swept = pool.withdrawable_pool_fees();
-            let fee_coin = pool.withdraw_pool_fees(&admin_cap, swept, &clock, test.ctx());
+            let registry = test.take_shared<Registry>();
+            pool.withdraw_pool_fees(&registry, &admin_cap, swept, &clock);
             // Nothing sweepable is left; the reserve is pure escrow now.
             assert!(pool.withdrawable_pool_fees() == 0, 0);
             assert!(pool.quote_fee_reserve_balance() == pool.locked_maker_fees(), 1);
-            destroy(fee_coin);
+            return_shared(registry);
             return_shared(clock);
             return_shared(pool);
             destroy(admin_cap);

@@ -166,7 +166,11 @@ module triex::multicoin_pool {
         });
         fee_policy::emit_pool_fee_class_set(pool_id, fee_class);
 
-        transfer::public_transfer(creation_fee, treasury_address);
+        // Into the treasury's address balance rather than as a new `Coin`
+        // object, like every other payout to the treasury. The admin paths
+        // pass a zero fee, which is destroyed rather than delivered.
+        if (creation_fee.value() == 0) creation_fee.destroy_zero()
+        else balance::send_funds(creation_fee.into_balance(), treasury_address);
         transfer::share_object(pool);
 
         pool_id
@@ -1067,8 +1071,14 @@ module triex::multicoin_pool {
         inner.allowed_versions = allowed_versions;
     }
 
-    /// Withdraw accumulated quote fees into a Coin for treasury custody, paying
-    /// out the hub operator's accrued share in the same transaction.
+    /// Sweep `amount` of earned quote fees to the treasury, paying out the hub
+    /// operator's accrued share in the same transaction.
+    ///
+    /// Both legs land in address balances (`send_funds`): the treasury's at
+    /// `Registry.treasury_address()`, not a `Coin` returned to the cap holder.
+    /// This is not a guard against a compromised `TriexAdminCap`, which can
+    /// call `registry::set_treasury_address` first; a redirect emits
+    /// `TreasuryAddressSet`.
     ///
     /// The hub leg comes first: if `operator_owed > 0` and a beneficiary is
     /// configured, it is paid before the treasury takes anything, so a sweep by
@@ -1081,11 +1091,11 @@ module triex::multicoin_pool {
     public fun withdraw_pool_fees<QuoteAsset>(
         self: &mut MultiCoinPool<QuoteAsset>,
         payouts: &OperatorPayouts,
+        triex_registry: &Registry,
         _cap: &TriexAdminCap,
         amount: u64,
         clock: &Clock,
-        ctx: &mut TxContext,
-    ): Coin<QuoteAsset> {
+    ) {
         let now = clock.timestamp_ms();
         let pool_inner = self.load_inner_mut();
         // The sweep must not be blockable by a misconfigured hub, so an absent
@@ -1094,9 +1104,10 @@ module triex::multicoin_pool {
         pool_inner.pay_operator_share(payouts, false, now);
 
         let pool_id = pool_inner.pool_id;
-        let fee_coin = pool_inner.vault.withdraw_quote_fees(amount, ctx);
+        let fees = pool_inner.vault.withdraw_quote_fees_balance(amount);
         vault::emit_pool_fees_withdrawn<QuoteAsset>(pool_id, amount, now);
-        fee_coin
+        if (fees.value() == 0) fees.destroy_zero()
+        else balance::send_funds(fees, triex_registry.treasury_address());
     }
 
     // === Public-Mutative Functions * HUB REVENUE SHARE * ===

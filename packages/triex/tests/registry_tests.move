@@ -2,11 +2,11 @@
 #[test_only]
 module triex::registry_tests {
     use std::{type_name, unit_test::{assert_eq, destroy}};
-    use sui::{test_scenario::{Scenario, begin, end}, vec_set};
+    use sui::{event, test_scenario::{Scenario, begin, end}, vec_set};
     use triex::{
         constants,
         fee_policy,
-        registry::{Self, Registry, TriexAdminCap},
+        registry::{Self, Registry, TreasuryAddressSet, TriexAdminCap},
         registry_quote_dec2,
         registry_quote_dec3::{Self, REGISTRY_QUOTE_DEC3},
         trading_account_tests::{USDC, USDT}
@@ -81,6 +81,13 @@ module triex::registry_tests {
         assert_eq!(registry.treasury_address(), OWNER);
         registry.set_treasury_address(ALICE, &cap);
         assert_eq!(registry.treasury_address(), ALICE);
+        // The redirect is on record, with both ends.
+        let sets = event::events_by_type<TreasuryAddressSet>();
+        assert_eq!(sets.length(), 1);
+        let (registry_id, old_address, new_address) = sets[0].treasury_address_set_parts();
+        assert_eq!(registry_id, object::id(&registry));
+        assert_eq!(old_address, OWNER);
+        assert_eq!(new_address, ALICE);
         destroy(cap);
         destroy(registry);
         end(test);
