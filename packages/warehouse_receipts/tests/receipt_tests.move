@@ -1083,8 +1083,19 @@ fun anyone_can_refuel_a_vault() {
     access::resolve(&hub, &mut req);
     admin_service::verify_sponsor(&mut req, &acl, scenario.ctx());
     hub.complete_request(req);
+    // `deposit_fuel` settles the grid before adding, so the running generator
+    // may burn a little of `before` first: check the deposit by its event and
+    // bound the burn rather than expect exactly `before + 50 kg`.
+    let added = event::events_by_type<grid_fuel::FuelAdded>();
+    assert!(added.length() == 1);
+    let (entity_id, bay_id, _, amount, resulting_amount, _, _, _, _) =
+        grid_fuel::fuel_added_fields(&added[0]);
+    assert!(entity_id == hub_id && bay_id == FUEL_BAY_ID);
+    assert!(amount == 50 * grid_scenario::kg());
     let after = power_grid::fuel_bay_state(&hub, FUEL_BAY_ID).fuel().quantity();
-    assert!(after == before + 50 * grid_scenario::kg());
+    assert!(after == resulting_amount);
+    assert!(after > before && after <= before + amount);
+    assert!(before + amount - after < grid_scenario::kg());
     clock.destroy_for_testing();
     ts::return_immutable(fuel);
     ts::return_shared(acl);
