@@ -1,0 +1,151 @@
+{
+  "chainId": "4c78adac",
+  "network": "testnet",
+  "deployment": "c8-live",
+  "world": "live (world-contracts env live, cycle 8, pinned at 0e7d048fb1e0d8ab1ac243809005a6dbc879dafd)",
+  "sourceCommit": "48fbbe453e32555ebe59b2f117dca9efc41b5aba",
+  "packages": {
+    "multicoin": {
+      "originalId": "0x40a757c36e3c5d1376423c519c7de7d7c48ce9bbd7c8410902c34e8b500d4d73",
+      "publishedAt": "0x40a757c36e3c5d1376423c519c7de7d7c48ce9bbd7c8410902c34e8b500d4d73",
+      "upgradeCap": "0x94dbc415aa8940787d742f70c486e4dd3cd3734493cce8d64366764fff34545e",
+      "version": 1,
+      "toolchain": "1.86.0",
+      "sourceCommit": "48fbbe453e32555ebe59b2f117dca9efc41b5aba",
+      "digest": "7gSHKEZut4jsHKVjEX7HhqH6rv1oTs1i4ZUAgLYt1NL9",
+      "txDigest": "7gSHKEZut4jsHKVjEX7HhqH6rv1oTs1i4ZUAgLYt1NL9",
+      "sourceHash": "8db481da3031493512ecf746597ebc7b4eef603105be7d26229ae6b524c73061",
+      "sourceVerified": "git",
+      "custody": {
+        "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
+        "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
+      },
+      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "autoPropose": false,
+      "linked": {},
+      "releasedAt": "2026-12-15T22:25:54Z",
+      "history": []
+    },
+    "triex": {
+      "originalId": "0x16c12cd518966ef62c0d2aa92d9a0d9322ce2f0dac900c035f7b398580b0a5ac",
+      "publishedAt": "0x16c12cd518966ef62c0d2aa92d9a0d9322ce2f0dac900c035f7b398580b0a5ac",
+      "upgradeCap": "0x440765ca645f01e2723285dd0d02ebb4c61d7d176eafb4b1e8e010e189ea4694",
+      "version": 1,
+      "toolchain": "1.86.0",
+      "sourceCommit": "48fbbe453e32555ebe59b2f117dca9efc41b5aba",
+      "digest": "5D5cpdtc49KPxYLH8cQokBDqVXP3N6YgDBzqeo12MZX7",
+      "txDigest": "5D5cpdtc49KPxYLH8cQokBDqVXP3N6YgDBzqeo12MZX7",
+      "sourceHash": "b9b1f81ef5e2c37a51d78ea6dc473ee2e916ef416c25faa73a3f6436b72bf4e4",
+      "sourceVerified": "git",
+      "custody": {
+        "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
+        "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
+      },
+      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "autoPropose": false,
+      "linked": {
+        "multicoin": 1,
+        "token": 1
+      },
+      "releasedAt": "2026-12-15T22:26:02Z",
+      "history": []
+    },
+    "warehouse_receipts": {
+      "originalId": "0x32580de1f0773735e5a687b81abb0b830f08769dd4e9c23d4b2b92227d158d6e",
+      "publishedAt": "0x32580de1f0773735e5a687b81abb0b830f08769dd4e9c23d4b2b92227d158d6e",
+      "upgradeCap": "0x3048161be05988f7a6bd372e35d411969fc094bc95c7f27c480ce59f4309ee22",
+      "version": 1,
+      "toolchain": "1.86.0",
+      "sourceCommit": "48fbbe453e32555ebe59b2f117dca9efc41b5aba",
+      "digest": "9YKJHSCUeco8qzEYwz6tn8Z1J9HVdQViXKL3ns9RbXzo",
+      "txDigest": "9YKJHSCUeco8qzEYwz6tn8Z1J9HVdQViXKL3ns9RbXzo",
+      "sourceHash": "897aa1fe728be706274426d24a982144d0927e23e4bcdb5adb1d475d1bcd2162",
+      "sourceVerified": "git",
+      "custody": {
+        "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
+        "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
+      },
+      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "autoPropose": false,
+      "linked": {
+        "multicoin": 1,
+        "core": 1,
+        "inventory": 1,
+        "power": 1,
+        "variant": 1,
+        "creation": 1
+      },
+      "releasedAt": "2026-12-15T22:26:12Z",
+      "history": []
+    },
+    "triex_hub_operator_adapter": {
+      "originalId": "0xe0fa970953088a2a5af47684bbc4085f503109311157bee9c1c576b4ecfee1b3",
+      "publishedAt": "0xe0fa970953088a2a5af47684bbc4085f503109311157bee9c1c576b4ecfee1b3",
+      "upgradeCap": "0x360df98824ed394eb62331ed4cd1fed736c36794d8294dd89bfa8255e776a2be",
+      "version": 1,
+      "toolchain": "1.86.0",
+      "sourceCommit": "48fbbe453e32555ebe59b2f117dca9efc41b5aba",
+      "digest": "FSuQiW5M8qhTvCF76Nh7gZ3oGZbGXbKNEueiDB2gtkB8",
+      "txDigest": "FSuQiW5M8qhTvCF76Nh7gZ3oGZbGXbKNEueiDB2gtkB8",
+      "sourceHash": "beba258e55a75a33581ab0ebb1a330bb80bc1f04285da4722573bb63934c3a89",
+      "sourceVerified": "git",
+      "custody": null,
+      "capHolder": null,
+      "autoPropose": false,
+      "linked": {
+        "triex": 1,
+        "warehouse_receipts": 1,
+        "multicoin": 1
+      },
+      "releasedAt": "2026-12-15T22:26:20Z",
+      "history": [],
+      "cap": "immutable",
+      "immutableTx": "3YJ2eZDHdSWgvtSmC7CroC2wVpSTwS5uQERHgUJjyH5N",
+      "note": "UpgradeCap consumed by fee_policy::pin_operator_adapter; package is immutable"
+    }
+  },
+  "sharedObjects": {
+    "triexRegistry": "0xe78a952c841559534b77482a8a8efc2f13e8da6498fbb863293a01737f05890d",
+    "triexFeePolicy": "0x1a308d4a201cbfb8a253c5e919ced314c35e393cd0adba61d77d1009d01e0e16",
+    "triexOperatorPayouts": "0x3e80fa3717576e37e8094f08172af7d3a785ff02eaeda0d174935ac90b64d834",
+    "vaultRegistry": "0xd8c8e9d6986ba1a03546f44e323d8d9e17d8d0717015b43267067e1b68da7277"
+  },
+  "ownedObjects": {
+    "triexAdminCap": {
+      "id": "0x656ae3f5cba762399dd5a3dfa630cb7d58796831d2bb2ee9357096bae2fb6800",
+      "holder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab"
+    }
+  },
+  "config": {
+    "treasuryAddress": "0xc3eeeb86d4962b01a7e9d389bc4d5df83b9d3af41737df4edac3c3aa921b5b27",
+    "treasuryAddressTx": "3YJ2eZDHdSWgvtSmC7CroC2wVpSTwS5uQERHgUJjyH5N",
+    "pinnedOperatorAdapter": "0xe0fa970953088a2a5af47684bbc4085f503109311157bee9c1c576b4ecfee1b3::hub_adapter::HubAdapterWitness"
+  },
+  "publisher": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+  "mvr": {
+    "multicoin": {
+      "name": "@triex/multicoin-c8-live-v0",
+      "packageInfo": "0xc14bcec94468a93f66a7495d912accdd18313a08c7b559a3cca60c9da5ad6f3b",
+      "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
+      "appCap": null
+    },
+    "triex": {
+      "name": "@triex/exchange-c8-live-v0",
+      "packageInfo": "0x22e57e135f2f07884208c6cd6a5268a6e6a765f5caa6c176670886f42bcaa025",
+      "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
+      "appCap": null
+    },
+    "warehouse_receipts": {
+      "name": "@triex/warehouse-receipts-c8-live-v0",
+      "packageInfo": "0x6f9f2f1a409a09c1617192c7955091563339c1306fb82f1db88994edec493ffe",
+      "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
+      "appCap": null
+    },
+    "triex_hub_operator_adapter": {
+      "name": "@triex/hub-adapter-c8-live-v0",
+      "packageInfo": "0xb2daa4562866cdb675b4659444c922b1c5183d25d79ab7bc18750593bba953ce",
+      "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
+      "appCap": null
+    }
+  }
+}
