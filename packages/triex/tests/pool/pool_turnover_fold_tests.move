@@ -4,15 +4,15 @@
 /// fold; `fold_pending_turnover` alongside it in the same PTB does instead.
 #[test_only]
 module triex::pool_turnover_fold_tests {
-    use std::unit_test::{assert_eq, destroy};
-    use sui::{sui::SUI, test_scenario::{Scenario, begin, end, return_shared}};
+    use std::{type_name, unit_test::{assert_eq, destroy}};
+    use sui::{event, sui::SUI, test_scenario::{Scenario, begin, end, return_shared}};
     use token::cred::CRED;
     use triex::{
         constants,
         fee_policy,
         pool::Pool,
         pool_test_utils,
-        trading_account::TradingAccount,
+        trading_account::{PendingTurnoverFolded, TradingAccount},
         trading_account_tests::{USDC, create_acct_and_share_with_funds}
     };
 
@@ -134,6 +134,38 @@ module triex::pool_turnover_fold_tests {
             return_shared(pool);
         };
         destroy(gate);
+
+        assert_eq!(ring(alice, &mut test), credit);
+        end(test);
+    }
+
+    #[test]
+    fun explicit_fold_emits_pending_turnover_folded_once() {
+        let mut test = begin(OWNER);
+        let (pool_id, alice, _, credit) = alice_earns_maker_credit(&mut test);
+
+        test.next_tx(BOB);
+        {
+            let mut pool = test.take_shared_by_id<Pool<SUI, USDC>>(pool_id);
+            let mut ta = test.take_shared_by_id<TradingAccount>(alice);
+            pool.fold_pending_turnover(&mut ta, test.ctx());
+
+            let folded = event::events_by_type<PendingTurnoverFolded>();
+            assert_eq!(folded.length(), 1);
+            let (pool_of, account, quote, entries) = folded[0].pending_turnover_folded_parts();
+            assert_eq!(pool_of, pool_id);
+            assert_eq!(account, alice);
+            assert_eq!(quote, type_name::with_defining_ids<USDC>());
+            assert_eq!(entries.length(), 1);
+            assert_eq!(entries[0].entry_epoch(), test.ctx().epoch());
+            assert_eq!(entries[0].entry_amount() as u128, credit);
+
+            // Nothing left to fold: a second fold in the same PTB is silent.
+            pool.fold_pending_turnover(&mut ta, test.ctx());
+            assert_eq!(event::events_by_type<PendingTurnoverFolded>().length(), 1);
+            return_shared(ta);
+            return_shared(pool);
+        };
 
         assert_eq!(ring(alice, &mut test), credit);
         end(test);

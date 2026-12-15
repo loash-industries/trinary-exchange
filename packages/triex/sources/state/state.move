@@ -188,9 +188,11 @@ module triex::state {
     ///
     /// Unlike `take_pending_turnover` this never creates the account or the ring:
     /// the permissionless withdraw reaches it on anyone's behalf, and an empty
-    /// fold has nothing to land.
+    /// fold has nothing to land. A non-empty fold emits `PendingTurnoverFolded`
+    /// tagged with `pool_id`, the pool this state belongs to.
     public(package) fun fold_pending_turnover<QuoteAsset>(
         self: &mut State,
+        pool_id: ID,
         trading_account: &mut TradingAccount,
         ctx: &TxContext,
     ) {
@@ -200,7 +202,7 @@ module triex::state {
         let pending = self.accounts[trading_account_id].take_pending_turnover();
         if (pending.is_empty()) return;
 
-        trading_account.fold_fee_turnover<QuoteAsset>(pending, ctx);
+        trading_account.fold_fee_turnover<QuoteAsset>(pool_id, pending, ctx);
     }
 
     /// Sum of this account's pending credits still inside the window, for views

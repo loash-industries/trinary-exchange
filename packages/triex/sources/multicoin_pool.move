@@ -652,7 +652,9 @@ module triex::multicoin_pool {
                 option::none(),
                 ctx,
             );
-        pool_inner.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        pool_inner
+            .state
+            .fold_pending_turnover<QuoteAsset>(pool_inner.pool_id, trading_account, ctx);
         // A modify-down retains its share on the same terms as a cancel, so
         // requoting down cannot dodge the retention. The retained escrow is
         // revenue recognized now, so the hub is credited its share of it now.
@@ -764,7 +766,9 @@ module triex::multicoin_pool {
                 option::none(),
                 ctx,
             );
-        pool_inner.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        pool_inner
+            .state
+            .fold_pending_turnover<QuoteAsset>(pool_inner.pool_id, trading_account, ctx);
         // The retained share stops being a user claim and becomes revenue —
         // split between hub and treasury at this instant's rate. In a batch the
         // caller does this once over the sum; see `defer_recognition`.
@@ -948,7 +952,9 @@ module triex::multicoin_pool {
                 option::none(),
                 ctx,
             );
-        pool_inner.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        pool_inner
+            .state
+            .fold_pending_turnover<QuoteAsset>(pool_inner.pool_id, trading_account, ctx);
     }
 
     /// Withdraw settled amounts permissionlessly to the `trading_account`.
@@ -962,7 +968,7 @@ module triex::multicoin_pool {
         let self = self.load_inner_mut();
         let (settled, owed) = self.state.withdraw_settled_amounts(trading_account.id());
         self.vault.settle_trading_account_permissionless(settled, owed, trading_account, ctx);
-        self.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        self.state.fold_pending_turnover<QuoteAsset>(self.pool_id, trading_account, ctx);
     }
 
     /// Fold the maker-fee credits this pool holds for `trading_account` into its
@@ -981,7 +987,8 @@ module triex::multicoin_pool {
         trading_account: &mut TradingAccount,
         ctx: &TxContext,
     ) {
-        self.load_inner_mut().state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        let inner = self.load_inner_mut();
+        inner.state.fold_pending_turnover<QuoteAsset>(inner.pool_id, trading_account, ctx);
     }
 
     // === Public-Mutative Functions * ADMIN * ===
@@ -1667,7 +1674,11 @@ module triex::multicoin_pool {
             // fold lands this pool's pending maker credits in the trader's ring
             // first, and only then is the turnover read — see the twin in `pool`.
             let pending = pool_inner.state.take_pending_turnover(trading_account.id());
-            let turnover = trading_account.fold_fee_turnover<QuoteAsset>(pending, ctx);
+            let turnover = trading_account.fold_fee_turnover<QuoteAsset>(
+                pool_inner.pool_id,
+                pending,
+                ctx,
+            );
             let (
                 _tier,
                 taker_fee_rate,
@@ -1778,7 +1789,9 @@ module triex::multicoin_pool {
             // Maker credits this order earned against its own resting orders were
             // queued like any maker's; the trading_account is right here, so land
             // them now rather than leave them to the next touch of this pool.
-            pool_inner.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+            pool_inner
+                .state
+                .fold_pending_turnover<QuoteAsset>(pool_inner.pool_id, trading_account, ctx);
             order_info.emit_order_info();
             order_info.emit_orders_filled(clock.timestamp_ms());
             order_info.emit_order_fully_filled_if_filled(clock.timestamp_ms());

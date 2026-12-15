@@ -86,6 +86,19 @@ module triex::trading_account {
         deposit: bool,
     }
 
+    /// Event emitted when a pool folds an account's pending maker-fee credits
+    /// into its exchange-wide turnover ring for `quote`. `entries` are the
+    /// credits drained from the pool, oldest first, each tagged with the epoch
+    /// it was earned in; the ring drops any that have aged out of the window
+    /// by the time they fold. Only emitted when something was pending — an
+    /// empty fold is silent.
+    public struct PendingTurnoverFolded has copy, drop {
+        pool_id: ID,
+        trading_account_id: ID,
+        quote: TypeName,
+        entries: vector<EpochAmount>,
+    }
+
     /// Balance identifier for Coin types.
     public struct BalanceKey<phantom T> has copy, drop, store {}
 
@@ -651,16 +664,30 @@ module triex::trading_account {
     /// Rolls the ring to the current epoch first, then lands each entry in the
     /// bucket of the epoch it was earned in — folding is exact, not approximate.
     /// Entries that already aged out of the window are dropped inside `record_at`.
+    ///
+    /// `pool_id` is the pool the credits were pending on; a non-empty fold emits
+    /// `PendingTurnoverFolded` so indexers see credits move into the ring.
     public(package) fun fold_fee_turnover<QuoteAsset>(
         trading_account: &mut TradingAccount,
+        pool_id: ID,
         pending: vector<EpochAmount>,
         ctx: &TxContext,
     ): u128 {
         let ring = trading_account.turnover_ring_mut<QuoteAsset>(ctx);
         ring.roll(ctx.epoch());
         pending.do_ref!(|entry| ring.record_at(entry.entry_epoch(), entry.entry_amount()));
+        let total = ring.total();
 
-        ring.total()
+        if (!pending.is_empty()) {
+            event::emit(PendingTurnoverFolded {
+                pool_id,
+                trading_account_id: trading_account.id(),
+                quote: type_name::with_defining_ids<QuoteAsset>(),
+                entries: pending,
+            });
+        };
+
+        total
     }
 
     /// Credit taker fees the moment they are recognized — the taker's own
@@ -1047,5 +1074,12 @@ module triex::trading_account {
             trading_account.allow_listed.contains(object::borrow_id(withdraw_cap)),
             EInvalidTrader,
         );
+    }
+
+    #[test_only]
+    public fun pending_turnover_folded_parts(
+        self: &PendingTurnoverFolded,
+    ): (ID, ID, TypeName, vector<EpochAmount>) {
+        (self.pool_id, self.trading_account_id, self.quote, self.entries)
     }
 }
