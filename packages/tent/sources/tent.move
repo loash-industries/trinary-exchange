@@ -19,8 +19,9 @@
 /// `coin_registry::finalize_registration` in a later transaction; anyone
 /// may call it.
 ///
-/// The package holds no logic of its own beyond `init`, so it never needs
-/// an upgrade: make it immutable after publishing.
+/// The package holds no logic of its own beyond `init`. Its `UpgradeCap`
+/// goes to an Armature organization alongside the other caps, so upgrades
+/// are decided by that organization rather than by one key.
 module tent::TENT {
     use std::string;
     use sui::{coin, coin_registry};

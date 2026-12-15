@@ -1,0 +1,12 @@
+[package]
+name = "tent"
+edition = "2024"
+version = "0.0.1"
+
+[dependencies]
+
+# Same env names as world-contracts (ptu and live, both on Sui testnet until
+# mainnet launch). TENT was published once on testnet; both envs point at it.
+[environments]
+ptu = "4c78adac"
+live = "4c78adac"  # testnet until mainnet launch; then "35834a8a"
