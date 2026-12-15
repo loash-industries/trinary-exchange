@@ -20,11 +20,12 @@
         "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
         "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
       },
-      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "capHolder": "0xf30f05a4c0d8918ce9b811e3e8a7e59513917b60326a17df65f7e40edeb1d36a",
       "autoPropose": false,
       "linked": {},
       "releasedAt": "2026-12-15T22:25:54Z",
-      "history": []
+      "history": [],
+      "capTransferTx": "6NmSrRGeDSKH3MBksEGgsgRPd4uemqw5PRnQEtvPPq7w"
     },
     "triex": {
       "originalId": "0x16c12cd518966ef62c0d2aa92d9a0d9322ce2f0dac900c035f7b398580b0a5ac",
@@ -41,14 +42,15 @@
         "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
         "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
       },
-      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "capHolder": "0xf30f05a4c0d8918ce9b811e3e8a7e59513917b60326a17df65f7e40edeb1d36a",
       "autoPropose": false,
       "linked": {
         "multicoin": 1,
         "token": 1
       },
       "releasedAt": "2026-12-15T22:26:02Z",
-      "history": []
+      "history": [],
+      "capTransferTx": "6NmSrRGeDSKH3MBksEGgsgRPd4uemqw5PRnQEtvPPq7w"
     },
     "warehouse_receipts": {
       "originalId": "0x32580de1f0773735e5a687b81abb0b830f08769dd4e9c23d4b2b92227d158d6e",
@@ -65,7 +67,7 @@
         "ou": "0x23e4ec6251f699b5ab6158eeb5f67f7b9975336eb9dd13074e15b03b9b634a83",
         "vault": "0xcbf6a1f2445c304c40cf82ef80b75d87d83f25ba59aa0eaca4df48b1576055ac"
       },
-      "capHolder": "0xe788b6ce6a6d972a6cf1fdc30f508de6ab76ccdd182c3f3de7d6663c4243aeab",
+      "capHolder": "0xf30f05a4c0d8918ce9b811e3e8a7e59513917b60326a17df65f7e40edeb1d36a",
       "autoPropose": false,
       "linked": {
         "multicoin": 1,
@@ -76,7 +78,8 @@
         "creation": 1
       },
       "releasedAt": "2026-12-15T22:26:12Z",
-      "history": []
+      "history": [],
+      "capTransferTx": "6NmSrRGeDSKH3MBksEGgsgRPd4uemqw5PRnQEtvPPq7w"
     },
     "triex_hub_operator_adapter": {
       "originalId": "0xe0fa970953088a2a5af47684bbc4085f503109311157bee9c1c576b4ecfee1b3",
