@@ -1095,6 +1095,9 @@ module triex::multicoin_pool {
         _cap: &TriexAdminCap,
         amount: u64,
         clock: &Clock,
+        // Unused today; kept so a later upgrade can read the sender or mint
+        // without changing this public signature.
+        _ctx: &mut TxContext,
     ) {
         let now = clock.timestamp_ms();
         let pool_inner = self.load_inner_mut();
