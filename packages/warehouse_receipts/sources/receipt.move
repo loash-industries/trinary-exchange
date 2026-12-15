@@ -1,7 +1,9 @@
 /// Warehouse receipts on a world-contracts v1 Inventory, under ADR 0007 access control.
 ///
 /// Minting a receipt locks items in the vault entity's Inventory, and burning a
-/// receipt is the only way to free them.
+/// receipt is the only way to free them. A receipt is a bearer claim on exactly
+/// its amount: one unit is 0.0001 kg of a mass item or one unit item (see
+/// `vault`), and whoever holds it can redeem it.
 ///
 /// `create_vault` takes the entity's owner cap and, while it still holds it:
 /// - enables two owner actions, `wr_deposit = [Mint, Deposit(C)]` and
@@ -36,7 +38,7 @@ use multicoin::multicoin::{Balance, Collection};
 use power::{grid_fuel::Refuel, grid_load};
 use std::{internal, string::{Self, String}};
 use sui::{clock::Clock, event};
-use variant::variant::VariantKey;
+use variant::variant::{Variant, VariantKey};
 use warehouse_receipts::vault::{Self, OperatorCap, VaultConfig, VaultRegistry};
 
 // === Errors ===
@@ -58,6 +60,10 @@ const EInventoryNotEmpty: vector<u8> = b"Inventory must be empty before it becom
 const EPolicyNotClean: vector<u8> = b"Entity must be Owned, closed, with no manifest and no rules";
 #[error(code = 7)]
 const EActionNameTaken: vector<u8> = b"An admin action already uses a vault action name";
+#[error(code = 8)]
+const EWrongCollection: vector<u8> = b"Collection is not this vault's collection";
+#[error(code = 9)]
+const EWrongTenant: vector<u8> = b"Variant is from a different tenant than the vault";
 
 // === Constants ===
 
@@ -89,6 +95,9 @@ public struct VaultInitializedEvent has copy, drop {
     operator_cap_id: ID,
 }
 
+/// `quantity` is the item's base units (1e-9 kg for mass); `amount` is the
+/// receipt units minted (`quantity / unit`); `receipt_decimals` is the display
+/// decimals of `amount` (4 for mass, 0 for unit items), not of `quantity`.
 public struct ReceiptMintedEvent has copy, drop {
     entity_id: ID,
     collection_id: ID,
@@ -96,9 +105,12 @@ public struct ReceiptMintedEvent has copy, drop {
     asset_id: u64,
     key: VariantKey,
     quantity: u64,
+    amount: u64,
+    receipt_decimals: u8,
     depositor: address,
 }
 
+/// Fields as in `ReceiptMintedEvent`, for the receipt units burned.
 public struct ReceiptRedeemedEvent has copy, drop {
     entity_id: ID,
     collection_id: ID,
@@ -106,6 +118,8 @@ public struct ReceiptRedeemedEvent has copy, drop {
     asset_id: u64,
     key: VariantKey,
     quantity: u64,
+    amount: u64,
+    receipt_decimals: u8,
     redeemer: address,
 }
 
@@ -154,7 +168,7 @@ public fun pending_vault_config(self: &PendingVault): &VaultConfig { &self.confi
 public fun pending_vault_collection(self: &PendingVault): &Collection { &self.collection }
 
 /// Lock `item` in the vault and mint a receipt for exactly its variant and
-/// quantity. `item` must come from an entity docked with the vault.
+/// quantity, in receipt units. `item` must come from an entity docked with the vault.
 public fun deposit_for_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -166,6 +180,7 @@ public fun deposit_for_receipt(
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let key = item.key();
     let quantity = item.quantity();
+    let decimals = item.decimals();
 
     let mut req = entity.interact(deposit_action(), ctx);
     pop_mint(&mut req);
@@ -176,7 +191,7 @@ public fun deposit_for_receipt(
     pop_mint(&mut req);
     entity.complete_request(req);
 
-    let receipt = vault::mint(config, collection, key, quantity, ctx);
+    let receipt = vault::mint(config, collection, key, quantity, decimals, ctx);
     event::emit(ReceiptMintedEvent {
         entity_id: entity.id(),
         collection_id: config.collection_id(),
@@ -184,25 +199,34 @@ public fun deposit_for_receipt(
         asset_id: vault::asset_id(&key),
         key,
         quantity,
+        amount: receipt.value(),
+        receipt_decimals: vault::receipt_decimals_for(decimals),
         depositor: ctx.sender(),
     });
     receipt
 }
 
-/// Burn `receipt` and free exactly its variant and quantity as an `Item`. The
-/// caller must deposit the `Item` into an entity docked with the vault in the
-/// same transaction.
+/// Burn `receipt` and free exactly the items it stands for as an `Item`.
+/// `variant` is the world's frozen record of the receipt's item variant (its
+/// address is `variant::derive_id(registry, key)`); it gives the item decimals
+/// that convert receipt units back to base units. The caller must deposit the
+/// `Item` into an entity docked with the vault in the same transaction.
+///
+/// For a mass item the world refuses (`item::EBelowMinimum`) a receipt under
+/// 0.01 kg (100 units), and (`item::ERemainderBelowMinimum`) one that would
+/// leave between 0 and 0.01 kg in the vault: join receipts first.
 public fun redeem_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
     entity: &mut Entity,
     receipt: Balance,
+    variant: &Variant,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Item {
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let balance_id = object::id(&receipt);
-    let (key, quantity) = vault::burn(config, collection, receipt, ctx);
+    let (key, quantity, amount) = vault::burn(config, collection, receipt, variant, ctx);
 
     let mut req = entity.interact(redeem_action(), ctx);
     pop_redeem(&mut req);
@@ -220,6 +244,8 @@ public fun redeem_receipt(
         asset_id: vault::asset_id(&key),
         key,
         quantity,
+        amount,
+        receipt_decimals: vault::receipt_decimals_for(item.decimals()),
         redeemer: ctx.sender(),
     });
     item
@@ -239,16 +265,29 @@ public fun deposit_action(): String { string::utf8(DEPOSIT_ACTION) }
 
 public fun redeem_action(): String { string::utf8(REDEEM_ACTION) }
 
-/// Items of `key` held by the vault's Inventory cover the receipts outstanding for it.
+/// Items of `variant` held by the vault's Inventory cover the receipts outstanding for it.
+///
+/// Aborts unless `collection` and `entity` are the vault's own and `variant` is
+/// in the vault's tenant: any other argument would answer for a different
+/// supply or a different stock. Returns false, without aborting, when receipts
+/// are outstanding and the Inventory is no longer on the entity (the admin's
+/// `inventory::uninstall` / `migrate`).
 public fun is_solvent(
     config: &VaultConfig,
     collection: &Collection,
     entity: &Entity,
-    key: VariantKey,
+    variant: &Variant,
 ): bool {
     assert!(config.entity_id() == entity.id(), EWrongEntity);
-    inventory::balance_of(entity, config.inventory_id(), key)
-        >= vault::total_supply(collection, vault::asset_id(&key))
+    assert!(object::id(collection) == config.collection_id(), EWrongCollection);
+    let key = variant.key();
+    assert!(key.tenant() == config.tenant(), EWrongTenant);
+    let outstanding = vault::total_supply(collection, vault::asset_id(&key));
+    if (outstanding == 0) return true;
+    if (!entity.has_component_with_type<Inventory>(config.inventory_id())) return false;
+    // In u128: an insolvent vault's receipts could claim more than a u64 of base units.
+    let held = inventory::balance_of(entity, config.inventory_id(), key) as u128;
+    held >= (outstanding as u128) * (vault::receipt_unit(variant) as u128)
 }
 
 // === Private Functions ===
@@ -347,4 +386,20 @@ fun pop_mint(req: &mut Request) {
 fun pop_redeem(req: &mut Request) {
     let (_requirement, frame) = req.take_next(internal::permit<Redeem>());
     frame.destroy_empty_frame();
+}
+
+// === Test Functions ===
+
+/// `(balance_id, asset_id, key, quantity, amount, receipt_decimals, depositor)`.
+#[test_only]
+public fun minted_fields(e: &ReceiptMintedEvent): (ID, u64, VariantKey, u64, u64, u8, address) {
+    (e.balance_id, e.asset_id, e.key, e.quantity, e.amount, e.receipt_decimals, e.depositor)
+}
+
+/// `(balance_id, asset_id, key, quantity, amount, receipt_decimals, redeemer)`.
+#[test_only]
+public fun redeemed_fields(
+    e: &ReceiptRedeemedEvent,
+): (ID, u64, VariantKey, u64, u64, u8, address) {
+    (e.balance_id, e.asset_id, e.key, e.quantity, e.amount, e.receipt_decimals, e.redeemer)
 }

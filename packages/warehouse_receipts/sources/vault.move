@@ -11,13 +11,25 @@
 ///
 /// A receipt's `asset_id` is `(variant_id << 32) | type_id`, the same composed
 /// key the game client and the app already use, so no reverse table is needed.
+///
+/// Receipts are exact, 1:1 bearer claims. One receipt unit is the smallest
+/// amount the world moves: 0.0001 kg for a mass item (10^5 base units at 9
+/// decimals), one item for a unit item. Every Item the world creates is a whole
+/// number of those, so a deposit converts exactly and any receipt amount is a
+/// quantity the world accepts. The world's 0.01 kg minimum still applies to
+/// every redemption and to what it leaves in the vault (ADR 0006), so holders of
+/// the last few receipts of an item may need to join them to redeem.
+///
+/// The config stores nothing per asset. A deposit reads the item's decimals
+/// from the `Item`; a redemption reads them from the item's world `Variant`,
+/// which is frozen, so they cannot drift between the two.
 module warehouse_receipts::vault;
 
 use core::access_cap::{Self, AccessCap, ReturnReceipt};
 use multicoin::multicoin::{Self, Balance, Collection, CollectionCap};
 use std::string::String;
 use sui::{derived_object, transfer::Receiving};
-use variant::variant::{Self, VariantKey};
+use variant::variant::{Self, Variant, VariantKey};
 
 // === Errors ===
 
@@ -33,10 +45,17 @@ const EWrongCap: vector<u8> = b"AccessCap is not the one this vault custodies";
 const EWrongOperator: vector<u8> = b"OperatorCap belongs to a different vault";
 #[error(code = 5)]
 const EWrongTenant: vector<u8> = b"Item is from a different tenant than the vault";
+#[error(code = 6)]
+const ENotWholeUnit: vector<u8> = b"Item quantity is not a whole number of receipt units";
+#[error(code = 7)]
+const EWrongVariant: vector<u8> = b"Variant is not the item variant of this receipt";
 
 // === Constants ===
 
 const MAX_U32: u64 = 0xFFFF_FFFF;
+/// Decimals the game keeps (world `inventory::item`): finer base units move only
+/// in whole steps of 10^(decimals - 4).
+const GAME_DECIMALS: u8 = 4;
 
 // === Structs ===
 
@@ -116,28 +135,41 @@ public(package) fun take_back_cap(
     access_cap::return_to(&mut config.id, cap, receipt);
 }
 
+/// Mint receipts for `quantity` base units of `key`, an item with `decimals`.
+/// Returns the receipt, worth exactly `quantity / unit_for_decimals(decimals)` units.
 public(package) fun mint(
     config: &VaultConfig,
     collection: &mut Collection,
     key: VariantKey,
     quantity: u64,
+    decimals: u8,
     ctx: &mut TxContext,
 ): Balance {
     assert!(key.tenant() == config.tenant, EWrongTenant);
-    multicoin::mint_balance(&config.collection_cap, collection, asset_id(&key), quantity, ctx)
+    let asset_id = asset_id(&key);
+    let unit = unit_for_decimals(decimals);
+    // The world only creates whole steps, so this never rounds.
+    assert!(quantity % unit == 0, ENotWholeUnit);
+    multicoin::mint_balance(&config.collection_cap, collection, asset_id, quantity / unit, ctx)
 }
 
-/// Burn a receipt from this vault's collection. Returns `(key, quantity)`.
+/// Burn a receipt from this vault's collection. `variant` must be the world
+/// record of the receipt's item variant. Returns `(key, quantity, amount)`: the
+/// item variant, the base units it frees, and the receipt units burned.
 public(package) fun burn(
     config: &VaultConfig,
     collection: &mut Collection,
     receipt: Balance,
+    variant: &Variant,
     ctx: &TxContext,
-): (VariantKey, u64) {
+): (VariantKey, u64, u64) {
     assert!(receipt.collection_id() == collection_id(config), EWrongCollection);
     let key = asset_key(config, receipt.asset_id());
-    let quantity = multicoin::burn(collection, receipt, ctx);
-    (key, quantity)
+    assert!(variant.key() == key, EWrongVariant);
+    let unit = receipt_unit(variant);
+    let amount = multicoin::burn(collection, receipt, ctx);
+    // Overflows only for a claim larger than any u64 stack, whose withdraw would abort anyway.
+    (key, amount * unit, amount)
 }
 
 // === View Functions ===
@@ -160,6 +192,21 @@ public fun collection_id(config: &VaultConfig): ID {
 public fun total_supply(collection: &Collection, asset_id: u64): u64 {
     multicoin::total_supply(collection, asset_id)
 }
+
+/// Base units of an item with `decimals` per receipt unit: 10^(decimals - 4)
+/// for mass items (10^5, 0.0001 kg), 1 for unit items.
+public fun unit_for_decimals(decimals: u8): u64 {
+    if (decimals > GAME_DECIMALS) std::u64::pow(10, decimals - GAME_DECIMALS) else 1
+}
+
+/// Display decimals of a receipt for an item with `decimals`: 4 for mass items
+/// (12_345 units is 1.2345 kg), 0 for unit items.
+public fun receipt_decimals_for(decimals: u8): u8 {
+    if (decimals > GAME_DECIMALS) GAME_DECIMALS else decimals
+}
+
+/// Base units per receipt unit of the item variant `variant` records.
+public fun receipt_unit(variant: &Variant): u64 { unit_for_decimals(variant.decimals()) }
 
 public fun operator_vault_id(cap: &OperatorCap): ID { cap.vault_id }
 
