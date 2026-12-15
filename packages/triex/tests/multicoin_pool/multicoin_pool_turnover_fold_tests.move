@@ -8,14 +8,14 @@
 #[test_only]
 module triex::multicoin_pool_turnover_fold_tests {
     use multicoin::multicoin::{Self, Collection, CollectionCap};
-    use std::unit_test::{assert_eq, destroy};
-    use sui::{clock::Clock, test_scenario::{Scenario, begin, end, return_shared}};
+    use std::{type_name, unit_test::{assert_eq, destroy}};
+    use sui::{clock::Clock, event, test_scenario::{Scenario, begin, end, return_shared}};
     use triex::{
         constants,
         fee_policy::{Self, FeePolicy},
         integration_multicoin_test_utils as mc_utils,
         multicoin_pool::MultiCoinPool,
-        trading_account::TradingAccount,
+        trading_account::{PendingTurnoverFolded, TradingAccount},
         trading_account_tests::USDC
     };
 
@@ -176,6 +176,25 @@ module triex::multicoin_pool_turnover_fold_tests {
         pool.fold_pending_turnover(&mut ta, test.ctx());
         return_shared(ta);
         return_shared(pool);
+    }
+
+    /// The one `PendingTurnoverFolded` the current transaction emitted carries
+    /// `pool_id`, `trading_account_id`, the quote and a single entry for `credit`
+    /// earned this epoch.
+    fun assert_folded_once(pool_id: ID, trading_account_id: ID, credit: u128, test: &mut Scenario) {
+        let folded = event::events_by_type<PendingTurnoverFolded>();
+        assert_eq!(folded.length(), 1);
+        let (pool, account, quote, entries) = folded[0].pending_turnover_folded_parts();
+        assert_eq!(pool, pool_id);
+        assert_eq!(account, trading_account_id);
+        assert_eq!(quote, type_name::with_defining_ids<USDC>());
+        assert_eq!(entries.length(), 1);
+        assert_eq!(entries[0].entry_epoch(), test.ctx().epoch());
+        assert_eq!(entries[0].entry_amount() as u128, credit);
+    }
+
+    fun assert_nothing_folded() {
+        assert_eq!(event::events_by_type<PendingTurnoverFolded>().length(), 0);
     }
 
     #[test]
@@ -422,6 +441,76 @@ module triex::multicoin_pool_turnover_fold_tests {
         assert_eq!(pending(gold, alice, &mut test), 0);
         fold(BOB, gold, alice, &mut test);
         assert_eq!(ring(alice, &mut test), 0);
+
+        destroy(cap);
+        end(test);
+    }
+
+    #[test]
+    fun explicit_fold_emits_pending_turnover_folded_once() {
+        let mut test = begin(OWNER);
+        let (gold, silver, alice, bob, cap) = setup(&mut test);
+        let (_, credit) = alice_earns_maker_credit(gold, alice, bob, QUANTITY, &mut test);
+
+        fold(BOB, gold, alice, &mut test);
+        assert_folded_once(gold, alice, credit, &mut test);
+
+        // Nothing left to fold: the second fold is silent.
+        fold(BOB, gold, alice, &mut test);
+        assert_nothing_folded();
+
+        // So is a fold on a pool Alice never traded on.
+        fold(BOB, silver, alice, &mut test);
+        assert_nothing_folded();
+
+        destroy(cap);
+        end(test);
+    }
+
+    #[test]
+    fun cancel_fold_emits_pending_turnover_folded() {
+        let mut test = begin(OWNER);
+        let (gold, _silver, alice, bob, cap) = setup(&mut test);
+        let (order_id, credit) = alice_earns_maker_credit(
+            gold,
+            alice,
+            bob,
+            QUANTITY / 2,
+            &mut test,
+        );
+
+        test.next_tx(ALICE);
+        {
+            let mut pool = test.take_shared_by_id<MultiCoinPool<USDC>>(gold);
+            let policy = test.take_shared<FeePolicy>();
+            let clock = test.take_shared<Clock>();
+            let mut ta = test.take_shared_by_id<TradingAccount>(alice);
+            let proof = ta.generate_proof_as_owner(&policy, test.ctx());
+            pool.cancel_order(&policy, &mut ta, &proof, order_id, &clock, test.ctx());
+            return_shared(ta);
+            return_shared(clock);
+            return_shared(policy);
+            return_shared(pool);
+        };
+        assert_folded_once(gold, alice, credit, &mut test);
+
+        destroy(cap);
+        end(test);
+    }
+
+    #[test]
+    fun order_path_fold_emits_pending_turnover_folded() {
+        let mut test = begin(OWNER);
+        let (gold, _silver, alice, bob, cap) = setup(&mut test);
+        let (_, credit) = alice_earns_maker_credit(gold, alice, bob, QUANTITY, &mut test);
+
+        // Alice's next order folds gold's credit before pricing it.
+        place(ALICE, gold, alice, QUANTITY, true, &mut test);
+        assert_folded_once(gold, alice, credit, &mut test);
+
+        // Bob had nothing pending, so his orders fold silently.
+        place(BOB, gold, bob, QUANTITY, false, &mut test);
+        assert_nothing_folded();
 
         destroy(cap);
         end(test);

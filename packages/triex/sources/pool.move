@@ -565,7 +565,7 @@ module triex::pool {
         self
             .vault
             .settle_trading_account(settled, owed, trading_account, trade_proof, option::none());
-        self.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        self.state.fold_pending_turnover<QuoteAsset>(self.pool_id, trading_account, ctx);
         // A modify-down retains its share on the same terms as a cancel, so
         // requoting down cannot dodge the retention.
         self.vault.recognize_locked_maker_fees(fee_release.release_retained());
@@ -618,7 +618,7 @@ module triex::pool {
         self
             .vault
             .settle_trading_account(settled, owed, trading_account, trade_proof, option::none());
-        self.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        self.state.fold_pending_turnover<QuoteAsset>(self.pool_id, trading_account, ctx);
         // The retained share stops being a user claim and becomes revenue the
         // admin may sweep.
         self.vault.recognize_locked_maker_fees(fee_release.release_retained());
@@ -762,7 +762,8 @@ module triex::pool {
         trading_account: &mut TradingAccount,
         ctx: &TxContext,
     ) {
-        self.load_inner_mut().state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+        let inner = self.load_inner_mut();
+        inner.state.fold_pending_turnover<QuoteAsset>(inner.pool_id, trading_account, ctx);
     }
 
     // === Public-Mutative Functions * GOVERNANCE * ===
@@ -1750,7 +1751,11 @@ module triex::pool {
             // so an order placed on an epoch-boundary transaction prices against
             // the freshly effective schedule with no promotion step here.
             let pending = pool_inner.state.take_pending_turnover(trading_account.id());
-            let turnover = trading_account.fold_fee_turnover<QuoteAsset>(pending, ctx);
+            let turnover = trading_account.fold_fee_turnover<QuoteAsset>(
+                pool_inner.pool_id,
+                pending,
+                ctx,
+            );
             let (
                 _tier,
                 taker_fee_rate,
@@ -1842,7 +1847,9 @@ module triex::pool {
             // Maker credits this order earned against its own resting orders were
             // queued like any maker's; the trading_account is right here, so land
             // them now rather than leave them to the next touch of this pool.
-            pool_inner.state.fold_pending_turnover<QuoteAsset>(trading_account, ctx);
+            pool_inner
+                .state
+                .fold_pending_turnover<QuoteAsset>(pool_inner.pool_id, trading_account, ctx);
             order_info.emit_order_info();
             order_info.emit_orders_filled(clock.timestamp_ms());
             order_info.emit_order_fully_filled_if_filled(clock.timestamp_ms());
