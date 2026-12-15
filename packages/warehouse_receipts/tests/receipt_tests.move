@@ -65,6 +65,14 @@ fun lens_key(): VariantKey { variant::new_key(tenant(), LENS, LENS_VARIANT) }
 
 fun ore_key(): VariantKey { variant::new_key(tenant(), ORE, ORE_VARIANT) }
 
+/// The world's frozen record of item variant `key`, as a client passes it to redeem.
+fun take_variant(scenario: &ts::Scenario, key: VariantKey): Variant {
+    let registry = ts::take_shared<VariantRegistry>(scenario);
+    let record_id = object::id_from_address(registry.derive_id(key));
+    ts::return_shared(registry);
+    ts::take_immutable_by_id<Variant>(scenario, record_id)
+}
+
 fun admin_action(
     e: &mut Entity,
     acl: &AdminACL,
@@ -365,14 +373,14 @@ fun check_in_asset(
     quantity: u64,
 ) {
     ts::next_tx(scenario, PLAYER);
-    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let config = ts::take_shared<VaultConfig>(scenario);
     let mut collection = ts::take_shared<Collection>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
     let cap = ts::take_from_sender<AccessCap>(scenario);
     let clock = clock::create_for_testing(scenario.ctx());
     let balance = port::check_in(
-        &mut config,
+        &config,
         &mut collection,
         &mut hub,
         &mut ship,
@@ -408,17 +416,17 @@ fun check_in_then_check_out_round_trip() {
     let mut ship = ts::take_shared_by_id<Entity>(&scenario, ship_id);
     let cap = ts::take_from_sender<AccessCap>(&scenario);
     let mut balance = ts::take_from_sender<Balance>(&scenario);
+    let lens = take_variant(&scenario, lens_key());
     let clock = clock::create_for_testing(scenario.ctx());
 
     // The receipt is for the composed asset id the app already uses.
     assert!(balance.value() == 10 && balance.asset_id() == LENS_ASSET);
     // A unit item's receipt is one item per unit.
-    assert!(config.item_decimals(LENS_ASSET) == option::some(0));
-    assert!(config.receipt_unit(LENS_ASSET) == 1);
+    assert!(vault::receipt_unit(&lens) == 1);
     assert!(balance.collection_id() == config.collection_id());
     assert!(inv::balance_of(&hub, INV, lens_key()) == 10);
     assert!(inv::balance_of(&ship, INV, lens_key()) == 90);
-    assert!(receipt::is_solvent(&config, &collection, &hub, lens_key()));
+    assert!(receipt::is_solvent(&config, &collection, &hub, &lens));
     // The vault holds the hub's owner cap; the hub has exactly the two vault actions.
     assert!(hub.access_cap_id() == option::some(config.access_cap_id()));
     assert!(hub.owner_action_names().length() == 2);
@@ -430,6 +438,7 @@ fun check_in_then_check_out_round_trip() {
         &mut collection,
         &mut hub,
         part,
+        &lens,
         &mut ship,
         &cap,
         INV,
@@ -441,6 +450,7 @@ fun check_in_then_check_out_round_trip() {
     assert!(vault::total_supply(&collection, LENS_ASSET) == 6);
 
     clock.destroy_for_testing();
+    ts::return_immutable(lens);
     ts::return_to_sender(&scenario, balance);
     ts::return_to_sender(&scenario, cap);
     ts::return_shared(ship);
@@ -460,20 +470,36 @@ fun ore_vault(scenario: &mut ts::Scenario, quantity: u64): (ID, ID) {
     (hub_id, ship_id)
 }
 
-/// PLAYER redeems `receipt` into their docked ship, in a transaction of its own.
+/// PLAYER redeems `receipt` into their docked ship, in a transaction of its own,
+/// passing the world record of its item variant.
 fun redeem_into_ship(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, receipt: Balance) {
+    let asset_id = receipt.asset_id();
+    let key = variant::new_key(tenant(), asset_id & 0xFFFF_FFFF, asset_id >> 32);
+    redeem_with_variant(scenario, hub_id, ship_id, receipt, key);
+}
+
+/// As `redeem_into_ship`, but passing the world record of `key`.
+fun redeem_with_variant(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    receipt: Balance,
+    key: VariantKey,
+) {
     ts::next_tx(scenario, PLAYER);
     let config = ts::take_shared<VaultConfig>(scenario);
     let mut collection = ts::take_shared<Collection>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
     let cap = ts::take_from_sender<AccessCap>(scenario);
+    let record = take_variant(scenario, key);
     let clock = clock::create_for_testing(scenario.ctx());
     port::check_out(
         &config,
         &mut collection,
         &mut hub,
         receipt,
+        &record,
         &mut ship,
         &cap,
         INV,
@@ -481,6 +507,7 @@ fun redeem_into_ship(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, recei
         scenario.ctx(),
     );
     clock.destroy_for_testing();
+    ts::return_immutable(record);
     ts::return_to_sender(scenario, cap);
     ts::return_shared(ship);
     ts::return_shared(hub);
@@ -502,12 +529,13 @@ fun mass_receipts_are_exact_in_0_0001_kg_units() {
         let config = ts::take_shared<VaultConfig>(&scenario);
         let collection = ts::take_shared<Collection>(&scenario);
         let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+        let ore = take_variant(&scenario, ore_key());
         assert!(receipt.value() == 12_345 && receipt.asset_id() == ORE_ASSET);
-        assert!(config.item_decimals(ORE_ASSET) == option::some(9));
-        assert!(config.receipt_unit(ORE_ASSET) == STEP);
+        assert!(ore.decimals() == 9 && vault::receipt_unit(&ore) == STEP);
         assert!(vault::receipt_decimals_for(9) == 4);
         assert!(inv::balance_of(&hub, INV, ore_key()) == deposit);
-        assert!(receipt::is_solvent(&config, &collection, &hub, ore_key()));
+        assert!(receipt::is_solvent(&config, &collection, &hub, &ore));
+        ts::return_immutable(ore);
         ts::return_shared(hub);
         ts::return_shared(collection);
         ts::return_shared(config);
@@ -529,6 +557,23 @@ fun mass_receipts_are_exact_in_0_0001_kg_units() {
     ts::return_shared(ship);
     ts::return_shared(hub);
     scenario.end();
+}
+
+/// Redeem converts with the decimals of the variant it is given, so it must be
+/// the receipt's own: 10 LENS redeemed against ORE's record would free 10^6 LENS.
+#[test, expected_failure(abort_code = vault::EWrongVariant)]
+fun redeem_with_another_variant_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, KG); // registers ORE's record
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = ts::take_from_sender<Balance>(&scenario);
+    redeem_with_variant(&mut scenario, hub_id, ship_id, receipt, ore_key());
+
+    abort
 }
 
 /// Strict 1:1, no reserve: with 1.0050 kg in the vault, redeeming 1.0000 kg
@@ -774,12 +819,14 @@ fun anyone_can_switch_a_vault_back_on() {
     let mut ship = ts::take_shared_by_id<Entity>(&scenario, ship_id);
     let cap = ts::take_from_sender<AccessCap>(&scenario);
     let balance = ts::take_from_sender<Balance>(&scenario);
+    let lens = take_variant(&scenario, lens_key());
     let clock = clock::create_for_testing(scenario.ctx());
     port::check_out(
         &config,
         &mut collection,
         &mut hub,
         balance,
+        &lens,
         &mut ship,
         &cap,
         INV,
@@ -789,6 +836,7 @@ fun anyone_can_switch_a_vault_back_on() {
     assert!(inv::balance_of(&ship, INV, lens_key()) == 100);
     assert!(inv::balance_of(&hub, INV, lens_key()) == 0);
     clock.destroy_for_testing();
+    ts::return_immutable(lens);
     ts::return_to_sender(&scenario, cap);
     ts::return_shared(ship);
     ts::return_shared(hub);

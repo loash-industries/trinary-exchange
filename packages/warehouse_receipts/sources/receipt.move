@@ -38,7 +38,7 @@ use multicoin::multicoin::{Balance, Collection};
 use power::{grid_fuel::Refuel, grid_load};
 use std::{internal, string::{Self, String}};
 use sui::{clock::Clock, event};
-use variant::variant::VariantKey;
+use variant::variant::{Variant, VariantKey};
 use warehouse_receipts::vault::{Self, OperatorCap, VaultConfig, VaultRegistry};
 
 // === Errors ===
@@ -166,7 +166,7 @@ public fun pending_vault_collection(self: &PendingVault): &Collection { &self.co
 /// Lock `item` in the vault and mint a receipt for exactly its variant and
 /// quantity, in receipt units. `item` must come from an entity docked with the vault.
 public fun deposit_for_receipt(
-    config: &mut VaultConfig,
+    config: &VaultConfig,
     collection: &mut Collection,
     entity: &mut Entity,
     item: Item,
@@ -202,22 +202,27 @@ public fun deposit_for_receipt(
     receipt
 }
 
-/// Burn `receipt` and free exactly the items it stands for as an `Item`. The
-/// caller must deposit the `Item` into an entity docked with the vault in the
-/// same transaction. For a mass item the world refuses (`item::EBelowMinimum`)
-/// a receipt under 0.01 kg (100 units), and (`item::ERemainderBelowMinimum`) one
-/// that would leave between 0 and 0.01 kg in the vault: join receipts first.
+/// Burn `receipt` and free exactly the items it stands for as an `Item`.
+/// `variant` is the world's frozen record of the receipt's item variant (its
+/// address is `variant::derive_id(registry, key)`); it gives the item decimals
+/// that convert receipt units back to base units. The caller must deposit the
+/// `Item` into an entity docked with the vault in the same transaction.
+///
+/// For a mass item the world refuses (`item::EBelowMinimum`) a receipt under
+/// 0.01 kg (100 units), and (`item::ERemainderBelowMinimum`) one that would
+/// leave between 0 and 0.01 kg in the vault: join receipts first.
 public fun redeem_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
     entity: &mut Entity,
     receipt: Balance,
+    variant: &Variant,
     clock: &Clock,
     ctx: &mut TxContext,
 ): Item {
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let balance_id = object::id(&receipt);
-    let (key, quantity, amount) = vault::burn(config, collection, receipt, ctx);
+    let (key, quantity, amount) = vault::burn(config, collection, receipt, variant, ctx);
 
     let mut req = entity.interact(redeem_action(), ctx);
     pop_redeem(&mut req);
@@ -256,20 +261,21 @@ public fun deposit_action(): String { string::utf8(DEPOSIT_ACTION) }
 
 public fun redeem_action(): String { string::utf8(REDEEM_ACTION) }
 
-/// Items of `key` held by the vault's Inventory cover the receipts outstanding for it.
+/// Items of `variant` held by the vault's Inventory cover the receipts outstanding for it.
 public fun is_solvent(
     config: &VaultConfig,
     collection: &Collection,
     entity: &Entity,
-    key: VariantKey,
+    variant: &Variant,
 ): bool {
     assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let key = variant.key();
     let asset_id = vault::asset_id(&key);
     let outstanding = vault::total_supply(collection, asset_id);
     if (outstanding == 0) return true;
     // In u128: an insolvent vault's receipts could claim more than a u64 of base units.
     let held = inventory::balance_of(entity, config.inventory_id(), key) as u128;
-    held >= (outstanding as u128) * (config.receipt_unit(asset_id) as u128)
+    held >= (outstanding as u128) * (vault::receipt_unit(variant) as u128)
 }
 
 // === Private Functions ===

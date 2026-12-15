@@ -20,15 +20,16 @@
 /// every redemption and to what it leaves in the vault (ADR 0006), so holders of
 /// the last few receipts of an item may need to join them to redeem.
 ///
-/// The config records each asset's item decimals at its first deposit, because
-/// redeeming needs them and multicoin drops an asset's metadata at zero supply.
+/// The config stores nothing per asset. A deposit reads the item's decimals
+/// from the `Item`; a redemption reads them from the item's world `Variant`,
+/// which is frozen, so they cannot drift between the two.
 module warehouse_receipts::vault;
 
 use core::access_cap::{Self, AccessCap, ReturnReceipt};
 use multicoin::multicoin::{Self, Balance, Collection, CollectionCap};
 use std::string::String;
-use sui::{derived_object, dynamic_field as df, transfer::Receiving};
-use variant::variant::{Self, VariantKey};
+use sui::{derived_object, transfer::Receiving};
+use variant::variant::{Self, Variant, VariantKey};
 
 // === Errors ===
 
@@ -47,9 +48,7 @@ const EWrongTenant: vector<u8> = b"Item is from a different tenant than the vaul
 #[error(code = 6)]
 const ENotWholeUnit: vector<u8> = b"Item quantity is not a whole number of receipt units";
 #[error(code = 7)]
-const EDecimalsChanged: vector<u8> = b"Item decimals differ from this asset's earlier deposits";
-#[error(code = 8)]
-const EUnknownAsset: vector<u8> = b"No item of this asset was ever deposited in this vault";
+const EWrongVariant: vector<u8> = b"Variant is not the item variant of this receipt";
 
 // === Constants ===
 
@@ -67,9 +66,6 @@ public struct VaultRegistry has key {
 
 /// Derivation key: the world entity a vault is bound to.
 public struct VaultKey(ID) has copy, drop, store;
-
-/// Dynamic field on the config: an asset id's item decimals (`u8`).
-public struct DecimalsKey(u64) has copy, drop, store;
 
 /// The vault bound to one world entity. Shared. No `store`.
 public struct VaultConfig has key {
@@ -140,10 +136,9 @@ public(package) fun take_back_cap(
 }
 
 /// Mint receipts for `quantity` base units of `key`, an item with `decimals`.
-/// Records the asset's decimals on first use. Returns the receipt, worth
-/// exactly `quantity / unit_for_decimals(decimals)` units.
+/// Returns the receipt, worth exactly `quantity / unit_for_decimals(decimals)` units.
 public(package) fun mint(
-    config: &mut VaultConfig,
+    config: &VaultConfig,
     collection: &mut Collection,
     key: VariantKey,
     quantity: u64,
@@ -152,30 +147,26 @@ public(package) fun mint(
 ): Balance {
     assert!(key.tenant() == config.tenant, EWrongTenant);
     let asset_id = asset_id(&key);
-    let field = DecimalsKey(asset_id);
-    if (df::exists(&config.id, field)) {
-        assert!(*df::borrow<_, u8>(&config.id, field) == decimals, EDecimalsChanged);
-    } else {
-        df::add(&mut config.id, field, decimals);
-    };
     let unit = unit_for_decimals(decimals);
     // The world only creates whole steps, so this never rounds.
     assert!(quantity % unit == 0, ENotWholeUnit);
     multicoin::mint_balance(&config.collection_cap, collection, asset_id, quantity / unit, ctx)
 }
 
-/// Burn a receipt from this vault's collection. Returns `(key, quantity, amount)`:
-/// the item variant, the base units it frees, and the receipt units burned.
+/// Burn a receipt from this vault's collection. `variant` must be the world
+/// record of the receipt's item variant. Returns `(key, quantity, amount)`: the
+/// item variant, the base units it frees, and the receipt units burned.
 public(package) fun burn(
     config: &VaultConfig,
     collection: &mut Collection,
     receipt: Balance,
+    variant: &Variant,
     ctx: &TxContext,
 ): (VariantKey, u64, u64) {
     assert!(receipt.collection_id() == collection_id(config), EWrongCollection);
-    let asset_id = receipt.asset_id();
-    let key = asset_key(config, asset_id);
-    let unit = receipt_unit(config, asset_id);
+    let key = asset_key(config, receipt.asset_id());
+    assert!(variant.key() == key, EWrongVariant);
+    let unit = receipt_unit(variant);
     let amount = multicoin::burn(collection, receipt, ctx);
     // Overflows only for a claim larger than any u64 stack, whose withdraw would abort anyway.
     (key, amount * unit, amount)
@@ -214,19 +205,8 @@ public fun receipt_decimals_for(decimals: u8): u8 {
     if (decimals > GAME_DECIMALS) GAME_DECIMALS else decimals
 }
 
-/// Item decimals of `asset_id`, if any of it was ever deposited in this vault.
-public fun item_decimals(config: &VaultConfig, asset_id: u64): Option<u8> {
-    let field = DecimalsKey(asset_id);
-    if (df::exists(&config.id, field)) option::some(*df::borrow<_, u8>(&config.id, field))
-    else option::none()
-}
-
-/// Base units per receipt unit of `asset_id`. Aborts if it was never deposited.
-public fun receipt_unit(config: &VaultConfig, asset_id: u64): u64 {
-    let decimals = item_decimals(config, asset_id);
-    assert!(decimals.is_some(), EUnknownAsset);
-    unit_for_decimals(decimals.destroy_some())
-}
+/// Base units per receipt unit of the item variant `variant` records.
+public fun receipt_unit(variant: &Variant): u64 { unit_for_decimals(variant.decimals()) }
 
 public fun operator_vault_id(cap: &OperatorCap): ID { cap.vault_id }
 

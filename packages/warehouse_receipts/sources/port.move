@@ -13,7 +13,7 @@ use multicoin::multicoin::{Balance, Collection};
 use power::grid_load;
 use std::string::String;
 use sui::clock::Clock;
-use variant::variant::VariantKey;
+use variant::variant::{Variant, VariantKey};
 use warehouse_receipts::{receipt, vault::VaultConfig};
 
 // === Public Functions ===
@@ -22,7 +22,7 @@ use warehouse_receipts::{receipt, vault::VaultConfig};
 /// docked `ship` and lock it in the vault. `quantity` is in the item's base
 /// units (1e-9 kg for mass); the receipt is in receipt units (see `vault`).
 public fun check_in(
-    config: &mut VaultConfig,
+    config: &VaultConfig,
     collection: &mut Collection,
     hub: &mut Entity,
     ship: &mut Entity,
@@ -39,19 +39,21 @@ public fun check_in(
 }
 
 /// Receipt to ship cargo: burn `balance` and put its items in the caller's
-/// docked `ship`.
+/// docked `ship`. `variant` is the world record of the receipt's item variant
+/// (see `receipt::redeem_receipt`).
 public fun check_out(
     config: &VaultConfig,
     collection: &mut Collection,
     hub: &mut Entity,
     balance: Balance,
+    variant: &Variant,
     ship: &mut Entity,
     ship_cap: &AccessCap,
     ship_inventory_id: u64,
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    let item = receipt::redeem_receipt(config, collection, hub, balance, clock, ctx);
+    let item = receipt::redeem_receipt(config, collection, hub, balance, variant, clock, ctx);
     deposit(ship, ship_cap, ship_inventory_id, item, clock, ctx);
 }
 
