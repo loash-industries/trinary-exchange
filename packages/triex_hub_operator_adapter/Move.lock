@@ -4,6 +4,90 @@
 [move]
 version = 4
 
+[pinned.testnet.MoveStdlib]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "83f11dc85d5695a57894329b005b78d75f9bb059" }
+use_environment = "testnet"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.testnet.MoveStdlib_1]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
+use_environment = "testnet"
+manifest_digest = "C4FE4C91DE74CBF223B2E380AE40F592177D21870DC2D7EB6227D2D694E05363"
+deps = {}
+
+[pinned.testnet.Sui]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "83f11dc85d5695a57894329b005b78d75f9bb059" }
+use_environment = "testnet"
+manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
+deps = { MoveStdlib = "MoveStdlib" }
+
+[pinned.testnet.Sui_1]
+source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "dea419e6261ad8acfa94b580d45069d88f2fba07" }
+use_environment = "testnet"
+manifest_digest = "7AFB66695545775FBFBB2D3078ADFD084244D5002392E837FDE21D9EA1C6D01C"
+deps = { MoveStdlib = "MoveStdlib_1" }
+
+[pinned.testnet.core]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/core", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.creation]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/creation", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
+use_environment = "testnet"
+manifest_digest = "D59946E78C59818FEAB3920FB1CFE46E6601B41BBE737CC3E0BBE15760D89BCB"
+deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.inventory]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/inventory", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
+use_environment = "testnet"
+manifest_digest = "5AA6FA0A689CE6BD05669959F1A3F99EB8D22126B2094C8656A74DBA050BD7C9"
+deps = { core = "core", creation = "creation", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
+[pinned.testnet.multicoin]
+source = { local = "../multicoin" }
+use_environment = "testnet"
+manifest_digest = "0532D72C4F42A4472D331C54E2F8FB1595A305815D58568D26C6F8A4AC9BBFCE"
+deps = { Sui = "Sui_1" }
+
+[pinned.testnet.power]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/power", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
+use_environment = "testnet"
+manifest_digest = "3891B93818F06BC40238AFD275C2A1E49D275B93C97618D6B52FE9354A557C83"
+deps = { core = "core", creation = "creation", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
+[pinned.testnet.token]
+source = { git = "https://github.com/loash-industries/cred.git", subdir = "packages/token", rev = "d47fa27f686009151787e3d25c75462fd2ebe087" }
+use_environment = "testnet"
+manifest_digest = "5745706258F61D6CE210904B3E6AE87A73CE9D31A6F93BE4718C442529332A87"
+deps = { std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.triex]
+source = { local = "../triex" }
+use_environment = "testnet"
+manifest_digest = "A9495DEA39F1FC438223FE9AEDD98EDE4229827FC6340E1C7E86C26077D9FAFB"
+deps = { multicoin = "multicoin", std = "MoveStdlib", sui = "Sui", token = "token" }
+
+[pinned.testnet.triex_hub_operator_adapter]
+source = { root = true }
+use_environment = "testnet"
+manifest_digest = "E0784A6613C49931135524E6C4224679C4F94F7E9BAB249B7F4D744FF8FF49B9"
+deps = { core = "core", inventory = "inventory", multicoin = "multicoin", power = "power", std = "MoveStdlib", sui = "Sui", triex = "triex", variant = "variant", warehouse_receipts = "warehouse_receipts" }
+
+[pinned.testnet.variant]
+source = { git = "https://github.com/evefrontier/world-contracts.git", subdir = "contracts/variant", rev = "a418f6a8069986231b1a2ca24a4bb3953265bec4" }
+use_environment = "testnet"
+manifest_digest = "D59946E78C59818FEAB3920FB1CFE46E6601B41BBE737CC3E0BBE15760D89BCB"
+deps = { core = "core", std = "MoveStdlib", sui = "Sui" }
+
+[pinned.testnet.warehouse_receipts]
+source = { local = "../warehouse_receipts" }
+use_environment = "testnet"
+manifest_digest = "B8E19F08BB129C19EF38DD4A56ED946CE9A8000FE9CAA7E1C0E5BABCA745F672"
+deps = { core = "core", inventory = "inventory", multicoin = "multicoin", power = "power", std = "MoveStdlib", sui = "Sui", variant = "variant" }
+
 [pinned.testnet_stillness.MoveStdlib]
 source = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "2177079a531428cdd05fc726d1fe539ea82ca34c" }
 use_environment = "testnet_stillness"

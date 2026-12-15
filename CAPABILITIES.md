@@ -118,7 +118,7 @@ precision only then.
 
 #### How much of a fee can be diverted to a hub operator
 
-Multicoin pools can pay the storage unit they trade against a share of the fees
+Multicoin pools can pay the hub they trade against a share of the fees
 recognized on them. `MAX_OPERATOR_SHARE_BPS` is **100%** (`constants.move`), and it
 bounds both what the admin can configure and what a recognition can credit — the
 vault re-checks it rather than trusting the policy to have done so.
@@ -164,23 +164,24 @@ shared object published beside `FeePolicy`, holds an
 explicit `collection_id -> address`, written and re-pointed only through a
 witness minted by an admin-registered adapter package
 ([`triex_hub_operator_adapter`](packages/triex_hub_operator_adapter/)). On every
-write the adapter checks that the `StorageUnit` presented is the one the
-collection's warehouse `VaultConfig` was initialized for, and that the caller's
-`OwnerCap<StorageUnit>` is the cap that storage unit records (`owner_cap_id`) —
-not merely one authorized for it, since world lets an AdminACL sponsor mint
-further caps. So the address is always one the storage unit's *current* owner
-chose — themselves or anyone they name — not whichever sender happened to
-deploy a pool first (pool creation itself writes nothing).
+write the adapter checks that the caller's warehouse_receipts `OperatorCap` is
+the one issued for the collection's `VaultConfig` (`OperatorCap.vault_id`).
+warehouse_receipts mints exactly one per vault, in `create_vault`, which also
+parks the world entity's owner `AccessCap` on the config for good — so in
+Cycle 8 the `OperatorCap` *is* the hub's ownership. The address is always one
+the hub's *current* operator chose — themselves or anyone they name — not
+whichever sender happened to deploy a pool first (pool creation itself writes
+nothing).
 Registration is first-write-wins; after it, `update_operator_beneficiary_with_witness`
-re-points the mapping. That rotation exists because a storage unit's `OwnerCap`
-is transferable: a write-once mapping would keep paying the previous owner after
+re-points the mapping. That rotation exists because an `OperatorCap` is
+transferable (`store`): a write-once mapping would keep paying the previous owner after
 a sale, with the new owner unable to stop it. Re-pointing to the current address
 is a no-op (nothing written, no event), so a hand-over PTB never fails on an
 unchanged payee. Every write is on the event stream
 — `OperatorBeneficiaryRegistered`, `OperatorBeneficiaryChanged` (with the previous
 and new address) and `OperatorBeneficiaryDestroyed` from `fee_policy`, plus the
 adapter's own `HubOperatorRegistered` / `HubOperatorChanged`, which add the
-storage unit and the signer.
+world entity, the operator cap and the signer.
 
 Until the admin pins an adapter type, no registration or rotation path exists
 at all. `pin_operator_adapter` pins it for the life of the `OperatorPayouts`
@@ -188,7 +189,7 @@ object, and takes the adapter package's `UpgradeCap` to do so: the cap must
 still point at the package version that defines the witness type (for
 `HubAdapterWitness`, the adapter as first published), and the pin deletes it
 (`sui::package::make_immutable`) in the same transaction. So a pinned adapter
-can never be upgraded into one that mints its witness without the `OwnerCap`
+can never be upgraded into one that mints its witness without the `OperatorCap`
 check, a primitive or another publisher's public type can never be pinned, and
 `pinned_operator_adapter()` always names immutable code anyone can audit. A
 second pin aborts (`EAdapterPinned`), whatever its type;
@@ -197,28 +198,26 @@ second pin aborts (`EAdapterPinned`), whatever its type;
 authorize a witness of its own and register or rotate a mapping to itself.
 Moving to a different adapter package takes a fresh publish of Triex. The admin
 cap can only **destroy** a mapping (halting payouts, which stay encumbered
-until the owner re-registers), never point it somewhere new.
+until the operator re-registers), never point it somewhere new.
 
 Which adapter gets pinned is the admin's choice, and that remains trust in the
 admin. The contracts make it reviewable rather than silent: multicoin pricing
 cannot be set up until an adapter is pinned (`bootstrap_quote` and
 `set_multicoin_default_class` abort with `ENoPinnedAdapter`), so the pin is
 fixed and public before any multicoin pool exists and before any operator share
-accrues. Two world-side parties sit in the same trust
-set: an AdminACL sponsor can re-point any character's wallet
-(`character::update_address`) and so act as any storage unit owner, and the
-warehouse_receipts / world `UpgradeCap`s guard the `VaultConfig` and
-`owner_cap_id` bindings the adapter relies on. Once world unanchors a storage
-unit or deletes its cap, that collection's payout address is frozen at its last
-value.
+accrues. One more party sits in the same trust set: the warehouse_receipts
+`UpgradeCap`, which guards the one-`OperatorCap`-per-vault and
+`OperatorCap.vault_id` bindings the adapter relies on. World is no longer in
+it: the adapter reads no world object. A collection's payout address is frozen
+at its last value only if its `OperatorCap` is lost.
 
 Accrued-but-unclaimed balance pays whoever is configured at claim time, not
 whoever was configured when it accrued — a seller who wants the backlog claims
-every pool before handing over the `OwnerCap`. The mapping does not follow the
+every pool before handing over the `OperatorCap`. The mapping does not follow the
 cap: until the buyer rotates it, claims keep paying the seller's choice. A clean
-hand-over is one PTB by the seller — borrow the cap, `update_operator` to the
-buyer's address, `transfer_owner_cap_with_receipt`. A storage unit can carry
-several warehouse collections; each is rotated separately.
+hand-over is one PTB by the seller — `update_operator` to the buyer's address,
+then transfer the `OperatorCap`. Each world entity has at most one vault (and
+so one collection and one `OperatorCap`).
 
 Only warehouse_receipts collections can ever get a payout address, but pool
 creation accepts any multicoin collection and the default class credits the
