@@ -60,6 +60,10 @@ const EInventoryNotEmpty: vector<u8> = b"Inventory must be empty before it becom
 const EPolicyNotClean: vector<u8> = b"Entity must be Owned, closed, with no manifest and no rules";
 #[error(code = 7)]
 const EActionNameTaken: vector<u8> = b"An admin action already uses a vault action name";
+#[error(code = 8)]
+const EWrongCollection: vector<u8> = b"Collection is not this vault's collection";
+#[error(code = 9)]
+const EWrongTenant: vector<u8> = b"Variant is from a different tenant than the vault";
 
 // === Constants ===
 
@@ -262,6 +266,12 @@ public fun deposit_action(): String { string::utf8(DEPOSIT_ACTION) }
 public fun redeem_action(): String { string::utf8(REDEEM_ACTION) }
 
 /// Items of `variant` held by the vault's Inventory cover the receipts outstanding for it.
+///
+/// Aborts unless `collection` and `entity` are the vault's own and `variant` is
+/// in the vault's tenant: any other argument would answer for a different
+/// supply or a different stock. Returns false, without aborting, when receipts
+/// are outstanding and the Inventory is no longer on the entity (the admin's
+/// `inventory::uninstall` / `migrate`).
 public fun is_solvent(
     config: &VaultConfig,
     collection: &Collection,
@@ -269,10 +279,12 @@ public fun is_solvent(
     variant: &Variant,
 ): bool {
     assert!(config.entity_id() == entity.id(), EWrongEntity);
+    assert!(object::id(collection) == config.collection_id(), EWrongCollection);
     let key = variant.key();
-    let asset_id = vault::asset_id(&key);
-    let outstanding = vault::total_supply(collection, asset_id);
+    assert!(key.tenant() == config.tenant(), EWrongTenant);
+    let outstanding = vault::total_supply(collection, vault::asset_id(&key));
     if (outstanding == 0) return true;
+    if (!entity.has_component_with_type<Inventory>(config.inventory_id())) return false;
     // In u128: an insolvent vault's receipts could claim more than a u64 of base units.
     let held = inventory::balance_of(entity, config.inventory_id(), key) as u128;
     held >= (outstanding as u128) * (vault::receipt_unit(variant) as u128)
@@ -374,4 +386,20 @@ fun pop_mint(req: &mut Request) {
 fun pop_redeem(req: &mut Request) {
     let (_requirement, frame) = req.take_next(internal::permit<Redeem>());
     frame.destroy_empty_frame();
+}
+
+// === Test Functions ===
+
+/// `(balance_id, asset_id, key, quantity, amount, receipt_decimals, depositor)`.
+#[test_only]
+public fun minted_fields(e: &ReceiptMintedEvent): (ID, u64, VariantKey, u64, u64, u8, address) {
+    (e.balance_id, e.asset_id, e.key, e.quantity, e.amount, e.receipt_decimals, e.depositor)
+}
+
+/// `(balance_id, asset_id, key, quantity, amount, receipt_decimals, redeemer)`.
+#[test_only]
+public fun redeemed_fields(
+    e: &ReceiptRedeemedEvent,
+): (ID, u64, VariantKey, u64, u64, u8, address) {
+    (e.balance_id, e.asset_id, e.key, e.quantity, e.amount, e.receipt_decimals, e.redeemer)
 }

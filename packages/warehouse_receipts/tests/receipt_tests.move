@@ -18,14 +18,14 @@ use core::{
     test_helpers::{claim, setup, take_acl, take_registry, tenant}
 };
 use inventory::inventory as inv;
-use multicoin::multicoin::{Balance, Collection};
+use multicoin::multicoin::{Self, Balance, Collection};
 use power::{grid_fuel, grid_generator, grid_load, grid_scenario, power_grid};
 use std::string;
-use sui::{clock, test_scenario as ts};
+use sui::{clock, event, test_scenario as ts};
 use variant::variant::{Self, Variant, VariantKey, VariantRegistry};
 use warehouse_receipts::{
     port,
-    receipt,
+    receipt::{Self, ReceiptMintedEvent, ReceiptRedeemedEvent},
     upkeep,
     vault::{Self, OperatorCap, VaultConfig, VaultRegistry}
 };
@@ -607,15 +607,32 @@ fun mass_redeem_under_0_01_kg_aborts() {
     abort
 }
 
-/// The way out of the two cases above: join the receipts and redeem them together.
+/// The way out of the two cases above: the holders bring their receipts
+/// together, and the joined receipt redeems everything.
 #[test]
 fun joined_mass_receipts_redeem_everything() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_vault(&mut scenario, 1_005_000_000);
 
+    // PLAYER hands 0.0050 kg of the claim to STRANGER and keeps 1.0000 kg.
     ts::next_tx(&mut scenario, PLAYER);
     let mut receipt = ts::take_from_sender<Balance>(&scenario);
+    let receipt_id = object::id(&receipt);
     let dust = receipt.split(50, scenario.ctx());
+    let dust_id = object::id(&dust);
+    transfer::public_transfer(dust, STRANGER);
+    ts::return_to_sender(&scenario, receipt);
+
+    // Neither part redeems alone (the two tests above), so STRANGER sends theirs back.
+    ts::next_tx(&mut scenario, STRANGER);
+    let dust = ts::take_from_sender_by_id<Balance>(&scenario, dust_id);
+    transfer::public_transfer(dust, PLAYER);
+
+    // PLAYER joins the receipt that came back from another holder and redeems the lot.
+    ts::next_tx(&mut scenario, PLAYER);
+    let mut receipt = ts::take_from_sender_by_id<Balance>(&scenario, receipt_id);
+    let dust = ts::take_from_sender_by_id<Balance>(&scenario, dust_id);
+    assert!(receipt.value() == 10_000 && dust.value() == 50);
     receipt.join(dust, scenario.ctx());
     assert!(receipt.value() == 10_050);
     redeem_into_ship(&mut scenario, hub_id, ship_id, receipt);
@@ -626,6 +643,193 @@ fun joined_mass_receipts_redeem_everything() {
     assert!(inv::balance_of(&hub, INV, ore_key()) == 0);
     assert!(inv::balance_of(&ship, INV, ore_key()) == 2 * KG);
     ts::return_shared(ship);
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// Both events give the base units moved (`quantity`), the receipt units
+/// (`amount`) and the display decimals of the receipt units, which differ from
+/// the item's for a mass item and not for a unit item.
+#[test]
+fun events_carry_base_units_receipt_units_and_receipt_decimals() {
+    let mut scenario = ts::begin(ADMIN);
+    let deposit = 1_234_500_000; // 1.2345 kg
+    let (hub_id, ship_id) = ore_vault(&mut scenario, deposit);
+
+    // Still in the check-in transaction, so its events are readable.
+    let minted = event::events_by_type<ReceiptMintedEvent>();
+    assert!(minted.length() == 1);
+    let (minted_id, asset_id, key, quantity, amount, receipt_decimals, depositor) =
+        receipt::minted_fields(&minted[0]);
+    assert!(asset_id == ORE_ASSET && key == ore_key() && depositor == PLAYER);
+    assert!(quantity == deposit && amount == 12_345 && receipt_decimals == 4);
+
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = ts::take_from_sender<Balance>(&scenario);
+    assert!(object::id(&receipt) == minted_id);
+    redeem_into_ship(&mut scenario, hub_id, ship_id, receipt);
+
+    // Still in the check-out transaction.
+    let redeemed = event::events_by_type<ReceiptRedeemedEvent>();
+    assert!(redeemed.length() == 1);
+    let (redeemed_id, asset_id, key, quantity, amount, receipt_decimals, redeemer) =
+        receipt::redeemed_fields(&redeemed[0]);
+    assert!(redeemed_id == minted_id);
+    assert!(asset_id == ORE_ASSET && key == ore_key() && redeemer == PLAYER);
+    assert!(quantity == deposit && amount == 12_345 && receipt_decimals == 4);
+
+    // A unit item: one receipt unit per item, no decimals.
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    let minted = event::events_by_type<ReceiptMintedEvent>();
+    assert!(minted.length() == 1);
+    let (_, asset_id, key, quantity, amount, receipt_decimals, _) =
+        receipt::minted_fields(&minted[0]);
+    assert!(asset_id == LENS_ASSET && key == lens_key());
+    assert!(quantity == 10 && amount == 10 && receipt_decimals == 0);
+    scenario.end();
+}
+
+/// `is_solvent` answers for the vault's own collection only: a stranger's empty
+/// collection has no supply, so it would report any vault solvent.
+#[test, expected_failure(abort_code = receipt::EWrongCollection)]
+fun is_solvent_refuses_another_collection() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+
+    ts::next_tx(&mut scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let lens = take_variant(&scenario, lens_key());
+    let (other, _cap) = multicoin::new_collection(scenario.ctx());
+    receipt::is_solvent(&config, &other, &hub, &lens);
+
+    abort
+}
+
+/// Nor for another tenant's variant with the same type and variant ids: the
+/// vault never holds it, so a fully backed vault would read as insolvent.
+#[test, expected_failure(abort_code = receipt::EWrongTenant)]
+fun is_solvent_refuses_another_tenants_variant() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+
+    ts::next_tx(&mut scenario, ADMIN);
+    let other_tenant = string::utf8(b"other");
+    let mut registry = ts::take_shared<VariantRegistry>(&scenario);
+    registry.register_for_testing(
+        other_tenant,
+        LENS,
+        LENS_VARIANT,
+        variant::units(),
+        LENS_VOLUME,
+        vector[],
+        vector[],
+        vector[],
+    );
+    ts::return_shared(registry);
+
+    ts::next_tx(&mut scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let collection = ts::take_shared<Collection>(&scenario);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let foreign = take_variant(&scenario, variant::new_key(other_tenant, LENS, LENS_VARIANT));
+    receipt::is_solvent(&config, &collection, &hub, &foreign);
+
+    abort
+}
+
+/// The game admin can take a vault's stock: revoke the custodied cap, mint its
+/// own and bridge items out. `is_solvent` reports it, comparing in base units:
+/// the 1 kg left is 10^9 base units, more than the 12_345 receipt units
+/// outstanding but less than the 1.2345 kg they claim.
+#[test]
+fun admin_drain_makes_the_vault_insolvent() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _ship_id) = ore_vault(&mut scenario, 1_234_500_000);
+    ensure_admin_sponsors(&mut scenario);
+
+    // The admin replaces the hub's owner cap and adds a bridge-out action.
+    ts::next_tx(&mut scenario, ADMIN);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let acl = take_acl(&scenario);
+    let mut req = hub.revoke_access(scenario.ctx());
+    admin_service::verify_admin(&mut req, &acl, scenario.ctx());
+    hub.complete_request(req);
+    let mut req = hub.mint_access(ADMIN, true, scenario.ctx());
+    admin_service::verify_admin(&mut req, &acl, scenario.ctx());
+    hub.complete_request(req);
+    let any = option::none<u64>();
+    admin_action(
+        &mut hub,
+        &acl,
+        b"bridge_out",
+        vector[inv::bridge_out_requirement(INV, any, any, any, any)],
+        scenario.ctx(),
+    );
+    ts::return_shared(acl);
+    ts::return_shared(hub);
+
+    // It bridges 0.2345 kg of the 1.2345 kg out as the new owner.
+    next_tx_game_sponsored(&mut scenario, ADMIN);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let cap = ts::take_from_sender<AccessCap>(&scenario);
+    let acl = take_acl(&scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let mut req = hub.interact(string::utf8(b"bridge_out"), scenario.ctx());
+    inv::chain_item_to_game_inventory(&mut hub, &mut req, ore_key(), 234_500_000);
+    admin_service::verify_sponsor(&mut req, &acl, scenario.ctx());
+    grid_load::assert_online(&mut hub, &mut req, &clock);
+    access::verify_owner(&hub, &mut req, &cap);
+    hub.complete_request(req);
+    clock.destroy_for_testing();
+    ts::return_shared(acl);
+    ts::return_to_sender(&scenario, cap);
+
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let collection = ts::take_shared<Collection>(&scenario);
+    let ore = take_variant(&scenario, ore_key());
+    assert!(inv::balance_of(&hub, INV, ore_key()) == KG);
+    assert!(vault::total_supply(&collection, ORE_ASSET) == 12_345);
+    assert!(!receipt::is_solvent(&config, &collection, &hub, &ore));
+    ts::return_immutable(ore);
+    ts::return_shared(collection);
+    ts::return_shared(config);
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// Once the admin uninstalls the vault's Inventory nothing backs the receipts:
+/// `is_solvent` says so instead of aborting on the missing component.
+#[test]
+fun vault_without_its_inventory_is_insolvent() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+
+    ts::next_tx(&mut scenario, ADMIN);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let acl = take_acl(&scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let mut req = inv::uninstall(&mut hub, INV, &clock, scenario.ctx());
+    admin_service::verify_admin(&mut req, &acl, scenario.ctx());
+    hub.complete_request(req);
+    clock.destroy_for_testing();
+    ts::return_shared(acl);
+
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let collection = ts::take_shared<Collection>(&scenario);
+    let lens = take_variant(&scenario, lens_key());
+    assert!(!hub.has_component(INV));
+    assert!(vault::total_supply(&collection, LENS_ASSET) == 10);
+    assert!(!receipt::is_solvent(&config, &collection, &hub, &lens));
+    ts::return_immutable(lens);
+    ts::return_shared(collection);
+    ts::return_shared(config);
     ts::return_shared(hub);
     scenario.end();
 }
