@@ -27,14 +27,14 @@ use std::string;
 use sui::coin;
 use sui::coin_registry;
 
-const DECIMALS: u8 = 9;
+const DECIMALS: u8 = 6;
 const SYMBOL: vector<u8> = b"TENT";
 const NAME: vector<u8> = b"Trinary Exchange Network Token";
 const DESCRIPTION: vector<u8> =
     b"TENT is the governance token of Trinary Exchange, the dominant item marketplace for EVE Frontier.";
-const ICON_URL: vector<u8> = b"https://trinary.exchange/trilith.svg";
-/// 100,000 TENT in base units (9 decimals), minted to the publisher at publish.
-const INITIAL_SUPPLY: u64 = 100_000_000_000_000;
+const ICON_URL: vector<u8> = b"https://trinary.exchange/favicon.ico";
+/// 100,000 TENT in base units (6 decimals), minted to the publisher at publish.
+const INITIAL_SUPPLY: u64 = 100_000_000_000;
 
 /// One-time witness, and the coin's type: `triex_token::TENT::TENT`.
 public struct TENT has drop {}
