@@ -127,25 +127,33 @@
       "name": "@triex/multicoin-c8-live-v0",
       "packageInfo": "0xc14bcec94468a93f66a7495d912accdd18313a08c7b559a3cca60c9da5ad6f3b",
       "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
-      "appCap": null
+      "appCap": "0x58814f89c8e14c651b220b6635f2f9575585e72c755abe03827ddf11275d388b",
+      "appCapHolder": "0xed5e05aef4976861b2c060b29e27ae4e6aadbbd4e155a6f2f9274beb9e8d5c33",
+      "registerTx": "wAMjiWAtDz9m5EN7GrmxcdZc3Py1FsS99kNBKWoqQKu (mainnet)"
     },
     "triex": {
       "name": "@triex/exchange-c8-live-v0",
       "packageInfo": "0x22e57e135f2f07884208c6cd6a5268a6e6a765f5caa6c176670886f42bcaa025",
       "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
-      "appCap": null
+      "appCap": "0x30f40c2b308776c845d1185779fddfe500673de2939edc7f93c500625edd15b0",
+      "appCapHolder": "0xed5e05aef4976861b2c060b29e27ae4e6aadbbd4e155a6f2f9274beb9e8d5c33",
+      "registerTx": "wAMjiWAtDz9m5EN7GrmxcdZc3Py1FsS99kNBKWoqQKu (mainnet)"
     },
     "warehouse_receipts": {
       "name": "@triex/warehouse-receipts-c8-live-v0",
       "packageInfo": "0x6f9f2f1a409a09c1617192c7955091563339c1306fb82f1db88994edec493ffe",
       "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
-      "appCap": null
+      "appCap": "0xa33f7d792b3ba238bc5fb58d3899a5c268caf702b494dec8373a0c4df9987a89",
+      "appCapHolder": "0xed5e05aef4976861b2c060b29e27ae4e6aadbbd4e155a6f2f9274beb9e8d5c33",
+      "registerTx": "wAMjiWAtDz9m5EN7GrmxcdZc3Py1FsS99kNBKWoqQKu (mainnet)"
     },
     "triex_hub_operator_adapter": {
       "name": "@triex/hub-adapter-c8-live-v0",
       "packageInfo": "0xb2daa4562866cdb675b4659444c922b1c5183d25d79ab7bc18750593bba953ce",
       "packageInfoDigest": "HPii71og1U4rT67dQBULcwtwPTdpB9m2uHU4CiGHog3n",
-      "appCap": null
+      "appCap": "0xa4b7eb057cc4366086fc8f7a2258ae1858bfef6a19739abf017f192273d03512",
+      "appCapHolder": "0xed5e05aef4976861b2c060b29e27ae4e6aadbbd4e155a6f2f9274beb9e8d5c33",
+      "registerTx": "wAMjiWAtDz9m5EN7GrmxcdZc3Py1FsS99kNBKWoqQKu (mainnet)"
     }
   }
 }
