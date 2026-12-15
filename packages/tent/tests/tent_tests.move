@@ -1,7 +1,7 @@
 #[test_only]
-module triex_token::triex_tests;
+module token::tent_tests;
 
-use triex_token::triex::{Self, TRIEX};
+use token::tent::{Self, TENT};
 use std::unit_test::{assert_eq, destroy};
 use sui::coin::{Self, Coin, TreasuryCap};
 use sui::coin_registry::{Currency, MetadataCap};
@@ -13,7 +13,7 @@ const COIN_REGISTRY: address = @0xc;
 
 fun publish(): Scenario {
     let mut s = ts::begin(PUBLISHER);
-    triex::init_for_testing(s.ctx());
+    tent::init_for_testing(s.ctx());
     s.next_tx(PUBLISHER);
     s
 }
@@ -21,20 +21,20 @@ fun publish(): Scenario {
 #[test]
 fun publish_gives_the_publisher_every_cap_and_the_initial_supply() {
     let s = publish();
-    let treasury = s.take_from_sender<TreasuryCap<TRIEX>>();
-    let metadata = s.take_from_sender<MetadataCap<TRIEX>>();
-    let minted = s.take_from_sender<Coin<TRIEX>>();
-    assert_eq!(triex::initial_supply(), 100_000 * 1_000_000_000);
-    assert_eq!(minted.value(), triex::initial_supply());
-    assert_eq!(treasury.total_supply(), triex::initial_supply());
+    let treasury = s.take_from_sender<TreasuryCap<TENT>>();
+    let metadata = s.take_from_sender<MetadataCap<TENT>>();
+    let minted = s.take_from_sender<Coin<TENT>>();
+    assert_eq!(tent::initial_supply(), 100_000 * 1_000_000_000);
+    assert_eq!(minted.value(), tent::initial_supply());
+    assert_eq!(treasury.total_supply(), tent::initial_supply());
 
-    let currency = ts::take_from_address<Currency<TRIEX>>(&s, COIN_REGISTRY);
-    assert_eq!(currency.symbol(), b"TRIEX".to_string());
+    let currency = ts::take_from_address<Currency<TENT>>(&s, COIN_REGISTRY);
+    assert_eq!(currency.symbol(), b"TENT".to_string());
     assert_eq!(currency.name(), b"Trinary Exchange Token".to_string());
-    assert_eq!(currency.symbol(), triex::symbol().to_string());
-    assert_eq!(currency.name(), triex::name().to_string());
-    assert_eq!(currency.decimals(), triex::decimals());
-    assert_eq!(currency.icon_url(), triex::icon_url().to_string());
+    assert_eq!(currency.symbol(), tent::symbol().to_string());
+    assert_eq!(currency.name(), tent::name().to_string());
+    assert_eq!(currency.decimals(), tent::decimals());
+    assert_eq!(currency.icon_url(), tent::icon_url().to_string());
     assert!(!currency.is_regulated());
     assert!(currency.is_metadata_cap_claimed());
     assert_eq!(currency.treasury_cap_id(), option::some(object::id(&treasury)));
@@ -51,7 +51,7 @@ fun publish_gives_the_publisher_every_cap_and_the_initial_supply() {
 #[test]
 fun the_supply_is_never_fixed() {
     let s = publish();
-    let currency = ts::take_from_address<Currency<TRIEX>>(&s, COIN_REGISTRY);
+    let currency = ts::take_from_address<Currency<TENT>>(&s, COIN_REGISTRY);
     assert!(!currency.is_supply_fixed());
     assert!(!currency.is_supply_burn_only());
     destroy(currency);
@@ -61,8 +61,8 @@ fun the_supply_is_never_fixed() {
 #[test]
 fun the_treasury_cap_keeps_minting_and_burning() {
     let mut s = publish();
-    let mut treasury = s.take_from_sender<TreasuryCap<TRIEX>>();
-    let initial = triex::initial_supply();
+    let mut treasury = s.take_from_sender<TreasuryCap<TENT>>();
+    let initial = tent::initial_supply();
 
     coin::mint_and_transfer(&mut treasury, 1_000, HOLDER, s.ctx());
     let mut kept = treasury.mint(500, s.ctx());
@@ -79,7 +79,7 @@ fun the_treasury_cap_keeps_minting_and_burning() {
     assert_eq!(treasury.total_supply(), initial + 1_000);
 
     // The initial supply burns like any other coin.
-    let minted = s.take_from_sender<Coin<TRIEX>>();
+    let minted = s.take_from_sender<Coin<TENT>>();
     assert_eq!(treasury.burn(minted), initial);
     assert_eq!(treasury.total_supply(), 1_000);
 
