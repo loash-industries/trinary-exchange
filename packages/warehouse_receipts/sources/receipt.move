@@ -92,8 +92,8 @@ public struct VaultInitializedEvent has copy, drop {
 }
 
 /// `quantity` is the item's base units (1e-9 kg for mass); `amount` is the
-/// receipt units minted (`quantity / unit`); `decimals` is the receipt's display
-/// decimals (4 for mass, 0 for unit items).
+/// receipt units minted (`quantity / unit`); `receipt_decimals` is the display
+/// decimals of `amount` (4 for mass, 0 for unit items), not of `quantity`.
 public struct ReceiptMintedEvent has copy, drop {
     entity_id: ID,
     collection_id: ID,
@@ -102,7 +102,7 @@ public struct ReceiptMintedEvent has copy, drop {
     key: VariantKey,
     quantity: u64,
     amount: u64,
-    decimals: u8,
+    receipt_decimals: u8,
     depositor: address,
 }
 
@@ -115,7 +115,7 @@ public struct ReceiptRedeemedEvent has copy, drop {
     key: VariantKey,
     quantity: u64,
     amount: u64,
-    decimals: u8,
+    receipt_decimals: u8,
     redeemer: address,
 }
 
@@ -196,7 +196,7 @@ public fun deposit_for_receipt(
         key,
         quantity,
         amount: receipt.value(),
-        decimals: vault::receipt_decimals_for(decimals),
+        receipt_decimals: vault::receipt_decimals_for(decimals),
         depositor: ctx.sender(),
     });
     receipt
@@ -241,7 +241,7 @@ public fun redeem_receipt(
         key,
         quantity,
         amount,
-        decimals: vault::receipt_decimals_for(item.decimals()),
+        receipt_decimals: vault::receipt_decimals_for(item.decimals()),
         redeemer: ctx.sender(),
     });
     item
