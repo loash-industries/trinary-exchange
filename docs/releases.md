@@ -20,7 +20,8 @@ Only `live` (c8-live) is released from this repository. Its records are in `depl
 ## Differences From Armature
 
 - **Execute is dispatched by hand.** armature-app-api's releases page dispatches only armature's release.yml. After the vote passes, dispatch release.yml with action `execute` and the proposal ID.
-- **No `create-package-info` governance.** Every PackageInfo was created by the publisher before the caps moved, and this team has no armature_mvr. The only governance change offered is `adopt-upgrade-cap`.
+- **`create-package-info` is for TENT only so far.** multicoin, triex and warehouse_receipts got their PackageInfos from the publisher before their caps moved. TENT's cap was adopted into the devops vault first, so it gets one through armature_mvr's `CreatePackageInfo` (armature_mvr v1 on live, armature#228; signer-api#49). Run once: `governance-propose` with `enable-create-package-info`, the human member votes, `governance-execute`. Then `governance-propose` with `create-package-info` and package `tent`, vote, `governance-execute`; the PackageInfo goes to signer-api's MVR writer and `@triex/token` is registered against it.
+- **`tent` is offered for governance only.** It has no record in `deployments/live.json` yet, so `dry-run`, `propose` and `git-versioning-backfill` refuse it until one is added.
 - **Tests run with `--package-size 16` and the default gas limit.** triex's test build exceeds sui 1.86's default loaded-package bound, and its workload tests exceed armature's `-i 1000000000`.
 - **No formatting or version-floor gates.** armature's `check_version_gates.py` and `check_request_gates.py` are specific to the armature framework, and this repository isn't formatted with prettier-move.
 
