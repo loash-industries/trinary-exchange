@@ -54,6 +54,7 @@ on:
           - multicoin
           - triex
           - warehouse_receipts
+          - tent
       action:
         type: choice
         options: [dry-run, propose, execute, governance-propose, governance-execute, git-versioning-backfill]
@@ -61,7 +62,7 @@ on:
       governance:
         description: Governance change (governance-propose only)
         type: choice
-        options: [none, adopt-upgrade-cap]
+        options: [none, enable-create-package-info, create-package-info, adopt-upgrade-cap]
         default: none
       proposal_id:
         description: Proposal to execute (execute only)
