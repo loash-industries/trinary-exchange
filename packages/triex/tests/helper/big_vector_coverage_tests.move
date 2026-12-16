@@ -159,10 +159,22 @@ module triex::big_vector_coverage_tests {
 
     #[test]
     /// Scattered inserts and removals keep every surviving key reachable.
-    fun scattered_inserts_and_removals() {
+    fun scattered_inserts_and_removals_37_53() {
         scatter(37, 53);
+    }
+
+    #[test]
+    fun scattered_inserts_and_removals_53_29() {
         scatter(53, 29);
+    }
+
+    #[test]
+    fun scattered_inserts_and_removals_11_73() {
         scatter(11, 73);
+    }
+
+    #[test]
+    fun scattered_inserts_and_removals_89_17() {
         scatter(89, 17);
     }
 

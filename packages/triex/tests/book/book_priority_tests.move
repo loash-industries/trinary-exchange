@@ -357,9 +357,30 @@ module triex::book_priority_tests {
     /// around it. Every position is tried in turn — front of buffer, middle, the
     /// buffer's last resident, the tree's first, the tree's middle and its last —
     /// by rebuilding the book and cancelling a different index each time.
-    fun cancelling_any_position_never_demotes() {
-        let mut at = 0;
-        while (at < 40) {
+    fun cancelling_any_position_never_demotes_0_to_9() {
+        cancel_each_position(0, 10);
+    }
+
+    #[test]
+    fun cancelling_any_position_never_demotes_10_to_19() {
+        cancel_each_position(10, 20);
+    }
+
+    #[test]
+    fun cancelling_any_position_never_demotes_20_to_29() {
+        cancel_each_position(20, 30);
+    }
+
+    #[test]
+    fun cancelling_any_position_never_demotes_30_to_39() {
+        cancel_each_position(30, 40);
+    }
+
+    /// Rebuilds a 40-order book for each index in `from..to` and cancels that one.
+    /// Split across tests so each stays inside the test runner's per-test limit.
+    fun cancel_each_position(from: u64, to: u64) {
+        let mut at = from;
+        while (at < to) {
             let mut test = begin(OWNER);
             let mut book = book::empty_multicoin(test.ctx());
 
