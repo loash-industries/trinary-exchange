@@ -32,6 +32,10 @@
 #             signer-api records each version's source commit (from
 #             deployments/<env>.json on main) on the package's MVR
 #             PackageInfo, for versions released before it existed.
+#   mvr-default-names
+#             signer-api's MVR writer sets the default name on every
+#             PackageInfo signer-api lists for this repository (package input
+#             unused), so MVR resolves each package address back to its name.
 #
 # Trust: signer-api accepts only a GitHub OIDC token minted by this file on
 # refs/heads/main, by a workflow_dispatch event, in the GitHub Environment
@@ -57,7 +61,7 @@ on:
           - tent
       action:
         type: choice
-        options: [dry-run, propose, execute, governance-propose, governance-execute, git-versioning-backfill]
+        options: [dry-run, propose, execute, governance-propose, governance-execute, git-versioning-backfill, mvr-default-names]
         default: dry-run
       governance:
         description: Governance change (governance-propose only)
@@ -88,7 +92,7 @@ env:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && !startsWith(inputs.action, 'governance-') && inputs.action != 'git-versioning-backfill'
+    if: github.ref == 'refs/heads/main' && !startsWith(inputs.action, 'governance-') && inputs.action != 'git-versioning-backfill' && inputs.action != 'mvr-default-names'
     runs-on: ubuntu-latest
     environment: release-${{ inputs.env }}
     permissions:
@@ -267,7 +271,7 @@ jobs:
   # builds every payload from its own configuration; this job only names one.
   # It also runs git-versioning-backfill, which needs the same token.
   governance:
-    if: github.ref == 'refs/heads/main' && (startsWith(inputs.action, 'governance-') || inputs.action == 'git-versioning-backfill')
+    if: github.ref == 'refs/heads/main' && (startsWith(inputs.action, 'governance-') || inputs.action == 'git-versioning-backfill' || inputs.action == 'mvr-default-names')
     runs-on: ubuntu-latest
     environment: release-${{ inputs.env }}
     permissions:
@@ -329,6 +333,16 @@ jobs:
                 echo "Once it passes, dispatch again with action governance-execute and proposal_id $id."
               fi
             } >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$ACTION" = mvr-default-names ]; then
+            call /v1/armature/releases/mvr/default-names "$(jq -nc --arg env "$MOVE_ENV" '{env:$env}')"
+            {
+              echo "### MVR default names on $MOVE_ENV"
+              echo ""
+              echo "$RES" | jq -r '.results[] | "- `\(.name)` (\(.package)): \(.status)" + (if .txDigest then ", tx `\(.txDigest)`" else "" end) + (if .current then ", already `\(.current)`" else "" end) + (if .error then ", \(.error)" else "" end)'
+            } >> "$GITHUB_STEP_SUMMARY"
+            if echo "$RES" | jq -e '[.results[] | select(.status == "failed")] | length > 0' >/dev/null; then
+              echo "::error::some default names were not set"; exit 1
+            fi
           elif [ "$ACTION" = git-versioning-backfill ]; then
             call /v1/armature/releases/git-versioning/backfill \
               "$(jq -nc --arg env "$MOVE_ENV" --arg package "$PACKAGE" '{env:$env, package:$package}')"
