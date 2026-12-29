@@ -20,9 +20,8 @@
 /// every redemption and to what it leaves in the vault (ADR 0006), so holders of
 /// the last few receipts of an item may need to join them to redeem.
 ///
-/// `warehouse_receipts::custody` can hand the owner cap back, at once if no
-/// receipt is left on anything the vault holds and after a public notice
-/// otherwise. The config is then *reclaimed*: it is
+/// `warehouse_receipts::custody` can hand the owner cap back at any time. The
+/// config is then *reclaimed*: it is
 /// shared for good, so it stays, but its `entity_id` is 0x0, which no entity
 /// has. Every mint, redemption and upkeep call checks `entity_id` first, in
 /// every published version of this package, so none of them works until
@@ -90,10 +89,6 @@ public struct Reclaimed has drop, store {
     owed: vector<u64>,
 }
 
-/// Dynamic-field key on a `VaultConfig` under notice: when, in ms, the owner cap
-/// may leave with receipts outstanding.
-public struct NoticeKey() has copy, drop, store;
-
 /// Dynamic-field key on a `VaultConfig`: base units per receipt unit of an asset.
 public struct UnitKey(u64) has copy, drop, store;
 
@@ -114,8 +109,7 @@ public struct VaultConfig has key {
 
 /// Held by whoever runs the hub. Replaces "holds the storage unit's OwnerCap"
 /// for hub-operator registration, operator-only upkeep and `custody::reclaim`.
-/// At most one exists per vault: `custody` deletes it when the owner reclaims or
-/// gives notice, and issues a new one when the vault resumes or notice is cancelled.
+/// At most one exists per vault: `reclaim` deletes it, `resume_vault` issues a new one.
 public struct OperatorCap has key, store {
     id: UID,
     vault_id: ID,
@@ -196,25 +190,13 @@ public(package) fun rebind(
     config.entity_id = entity_id;
     config.inventory_id = inventory_id;
     config.access_cap_id = access_cap_id;
-    (config.new_operator(ctx), owed)
-}
-
-/// The caller must have made sure no other `OperatorCap` exists for the vault.
-public(package) fun new_operator(config: &VaultConfig, ctx: &mut TxContext): OperatorCap {
-    OperatorCap { id: object::new(ctx), vault_id: object::id(config) }
+    // `reclaim` deleted the last one.
+    (OperatorCap { id: object::new(ctx), vault_id: object::id(config) }, owed)
 }
 
 public(package) fun destroy_operator(cap: OperatorCap) {
     let OperatorCap { id, vault_id: _ } = cap;
     id.delete();
-}
-
-public(package) fun set_notice(config: &mut VaultConfig, reclaimable_at_ms: u64) {
-    df::add(&mut config.id, NoticeKey(), reclaimable_at_ms);
-}
-
-public(package) fun remove_notice(config: &mut VaultConfig): u64 {
-    df::remove(&mut config.id, NoticeKey())
 }
 
 /// Keep `variant`'s receipt unit on the config. A `Variant` is frozen, so it
@@ -289,13 +271,6 @@ public fun home_entity_id(config: &VaultConfig): ID {
 /// unless the vault is reclaimed.
 public fun owed_assets(config: &VaultConfig): vector<u64> {
     if (config.is_reclaimed()) config.reclaimed().owed else vector[]
-}
-
-/// When, in ms, the owner may take the entity back with receipts outstanding;
-/// none if they have not given notice.
-public fun reclaimable_at_ms(config: &VaultConfig): Option<u64> {
-    if (df::exists(&config.id, NoticeKey())) option::some(*df::borrow(&config.id, NoticeKey()))
-    else option::none()
 }
 
 public fun inventory_id(config: &VaultConfig): u64 { config.inventory_id }

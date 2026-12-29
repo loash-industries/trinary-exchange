@@ -8,19 +8,17 @@ collection.
 Triex stores one payout address per `collection_id`, in the shared
 `fee_policy::OperatorPayouts` object. Only this package can write it, and it
 writes only for the holder of the vault's warehouse_receipts `OperatorCap`
-(the cap `receipt::create_vault`, or later `custody::resume_vault` or
-`custody::cancel_reclaim`, returned for that `VaultConfig`).
+(the cap `receipt::create_vault`, or later `custody::resume_vault`, returned for
+that `VaultConfig`).
 
 Cycle 8: `create_vault` parks the world entity's owner `AccessCap` on the
 `VaultConfig`, so nobody holds a structure cap for a working vault hub. The
 `OperatorCap` stands in for it: at most one per vault, `key, store`,
 transferable. The adapter reads no world object.
 
-An operator can take the structure cap back: `custody::reclaim` at once when no
-receipt is outstanding for anything the vault holds, or
-`custody::announce_reclaim` with 7 days' notice otherwise. Both delete the
-`OperatorCap`. The payout address stays as it is, and claims keep paying it,
-until the vault is resumed (or the notice cancelled) and the holder of the new
+An operator can take the structure cap back with `custody::reclaim` at any time,
+which deletes the `OperatorCap`. The payout address stays as it is, and claims
+keep paying it, until the vault is resumed and the holder of the new
 `OperatorCap` calls `update_operator`. An operator giving up the structure
 should first claim every pool and re-point the address.
 

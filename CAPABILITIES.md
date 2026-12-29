@@ -169,14 +169,12 @@ the one issued for the collection's `VaultConfig` (`OperatorCap.vault_id`).
 warehouse_receipts keeps at most one per vault: `create_vault` mints it and
 parks the world entity's owner `AccessCap` on the config, so in Cycle 8 the
 `OperatorCap` *is* the hub's ownership. Its holder can take the `AccessCap` back
-with `custody::reclaim` when no receipt is outstanding for anything the vault
-holds, or with `custody::announce_reclaim` and, 7 days later,
-`custody::finish_reclaim` whatever is outstanding. Receipts still out at that
-point are backed only by the owner's goodwill until `custody::resume_vault`,
-which refuses unless the entity covers them again. `reclaim` and
-`announce_reclaim` delete the `OperatorCap`; `resume_vault` mints a new one to
-whoever holds the entity's `AccessCap` then, and `cancel_reclaim` to whoever
-holds the notice. In between nobody can re-point the address. The address is always one
+with `custody::reclaim` at any time and without notice, whatever receipts are
+outstanding, and then remove the items: a receipt is only as good as the vault's
+operator. `custody::resume_vault` refuses unless the entity covers the receipts
+left out again. `reclaim` deletes the `OperatorCap` and `resume_vault` mints a
+new one to whoever holds the entity's `AccessCap` then. In between nobody can
+re-point the address. The address is always one
 the hub's *current* operator chose — themselves or anyone they name — not
 whichever sender happened to deploy a pool first (pool creation itself writes
 nothing).

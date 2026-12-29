@@ -19,7 +19,7 @@ use std::string;
 use sui::{clock, test_scenario as ts};
 use variant::variant::VariantKey;
 use warehouse_receipts::{
-    custody::{Self, ReclaimNotice},
+    custody,
     port,
     receipt,
     receipt_tests::{
@@ -32,7 +32,6 @@ use warehouse_receipts::{
         list_stranger_for_power,
         next_tx_game_sponsored,
         ore_key,
-        refuel,
         stock_ship_ore,
         take_variant,
         world
@@ -53,7 +52,6 @@ const CAPACITY: u64 = 1_000_000;
 const LENS_ASSET: u64 = (7 << 32) | 55;
 const ORE_ASSET: u64 = (3 << 32) | 77;
 const KG: u64 = 1_000_000_000;
-const NOTICE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 // === Helpers ===
 
@@ -263,85 +261,6 @@ fun resume(scenario: &mut ts::Scenario, hub_id: ID) {
         scenario.ctx(),
     );
     transfer::public_transfer(operator, OPERATOR);
-    ts::return_shared(hub);
-    ts::return_shared(collection);
-    ts::return_shared(config);
-}
-
-/// OPERATOR gives notice.
-fun announce(scenario: &mut ts::Scenario, hub_id: ID) {
-    ts::next_tx(scenario, OPERATOR);
-    let mut config = ts::take_shared<VaultConfig>(scenario);
-    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
-    let operator = ts::take_from_sender<OperatorCap>(scenario);
-    let clock = clock::create_for_testing(scenario.ctx());
-    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    let notice = custody::announce_reclaim(
-        &mut config,
-        operator,
-        &mut hub,
-        ticket,
-        &clock,
-        scenario.ctx(),
-    );
-    let reclaimable_at_ms = clock.timestamp_ms() + NOTICE_MS;
-    assert!(config.reclaimable_at_ms() == option::some(reclaimable_at_ms));
-    transfer::public_transfer(notice, OPERATOR);
-    clock.destroy_for_testing();
-    ts::return_shared(hub);
-    ts::return_shared(config);
-}
-
-/// Both grids run dry and trip during a notice: their owners restart them.
-fun restart_both(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID) {
-    restart(scenario, ship_id, PLAYER);
-    restart(scenario, hub_id, OPERATOR);
-}
-
-fun restart(scenario: &mut ts::Scenario, entity_id: ID, owner: address) {
-    refuel(scenario, entity_id, owner);
-    ts::next_tx(scenario, owner);
-    let mut e = ts::take_shared_by_id<Entity>(scenario, entity_id);
-    let cap = ts::take_from_sender<AccessCap>(scenario);
-    let clock = clock::create_for_testing(scenario.ctx());
-    let mut req = e.interact(string::utf8(b"set_power_grid"), scenario.ctx());
-    power_grid::set_power_grid(&mut e, &mut req, true, &clock);
-    access::verify_owner(&e, &mut req, &cap);
-    e.complete_request(req);
-    clock.destroy_for_testing();
-    ts::return_to_sender(scenario, cap);
-    ts::return_shared(e);
-}
-
-/// OPERATOR finishes the reclaim `elapsed_ms` after giving notice, and gets
-/// the hub's cap.
-fun finish(
-    scenario: &mut ts::Scenario,
-    hub_id: ID,
-    asset_ids: vector<u64>,
-    elapsed_ms: u64,
-) {
-    ts::next_tx(scenario, OPERATOR);
-    let mut config = ts::take_shared<VaultConfig>(scenario);
-    let collection = ts::take_shared<Collection>(scenario);
-    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
-    let notice = ts::take_from_sender<ReclaimNotice>(scenario);
-    let mut clock = clock::create_for_testing(scenario.ctx());
-    let announced_at_ms = config.reclaimable_at_ms().destroy_some() - NOTICE_MS;
-    clock.set_for_testing(announced_at_ms + elapsed_ms);
-    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::finish_reclaim(
-        &mut config,
-        notice,
-        &collection,
-        &mut hub,
-        ticket,
-        asset_ids,
-        OPERATOR,
-        &clock,
-        scenario.ctx(),
-    );
-    clock.destroy_for_testing();
     ts::return_shared(hub);
     ts::return_shared(collection);
     ts::return_shared(config);
@@ -729,19 +648,7 @@ fun reclaim_add_a_module_and_resume() {
     scenario.end();
 }
 
-/// One outstanding receipt keeps the cap in the vault.
-#[test, expected_failure(abort_code = custody::EReceiptsOutstanding)]
-fun reclaim_refuses_while_a_receipt_is_out() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    check_out_from(&mut scenario, hub_id, ship_id, INV, 9);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
-    abort
-}
-
-/// Leaving the owed item out of `asset_ids` does not get around it.
+/// The owner cannot leave without the claims being written down.
 #[test, expected_failure(abort_code = custody::EStockNotListed)]
 fun reclaim_refuses_unlisted_stock() {
     let mut scenario = ts::begin(ADMIN);
@@ -779,9 +686,9 @@ fun reclaim_checks_every_inventory() {
     abort
 }
 
-/// Burning receipts without redeeming them cannot trap the owner's cap.
+/// Items whose receipts were burned without redeeming are not owed to anyone.
 #[test]
-fun burned_receipts_do_not_block_reclaim() {
+fun burned_receipts_are_not_owed() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     stock_ship_ore(&mut scenario, ship_id, 2 * KG);
@@ -793,6 +700,9 @@ fun burned_receipts_do_not_block_reclaim() {
     reclaim(&mut scenario, hub_id, vector[LENS_ASSET, ORE_ASSET]);
 
     ts::next_tx(&mut scenario, OPERATOR);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    assert!(config.is_reclaimed() && config.owed_assets().is_empty());
+    ts::return_shared(config);
     let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     assert!(inv::balance_of(&hub, INV, ore_key()) == KG);
     assert!(ts::has_most_recent_for_sender<AccessCap>(&scenario));
@@ -918,108 +828,6 @@ fun resume_refuses_another_entity() {
 
 // === Reclaim with receipts outstanding ===
 
-/// Under notice, holders redeem and can dock, even on a vault from version 1,
-/// nobody deposits, and the operator has no cap left to interfere with.
-#[test]
-fun holders_redeem_under_notice() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    as_version_1(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-
-    ts::next_tx(&mut scenario, OPERATOR);
-    assert!(!ts::has_most_recent_for_sender<OperatorCap>(&scenario));
-    assert!(!ts::has_most_recent_for_sender<AccessCap>(&scenario));
-    dock_new_ship(&mut scenario, hub_id);
-    check_out_from(&mut scenario, hub_id, ship_id, INV, 10);
-
-    // Nothing is owed any more, so the owner need not wait.
-    finish(&mut scenario, hub_id, vector[], NOTICE_MS - 1);
-    ts::next_tx(&mut scenario, OPERATOR);
-    let config = ts::take_shared<VaultConfig>(&scenario);
-    assert!(config.is_reclaimed() && config.owed_assets().is_empty());
-    assert!(config.reclaimable_at_ms().is_none());
-    assert!(ts::has_most_recent_for_sender<AccessCap>(&scenario));
-    ts::return_shared(config);
-    scenario.end();
-}
-
-#[test, expected_failure(abort_code = receipt::EDepositsNotEnabled)]
-fun no_deposits_under_notice() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    announce(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    abort
-}
-
-/// A character the operator had listed cannot switch the vault off under notice.
-#[test, expected_failure(abort_code = access::EOwnerOnly)]
-fun listed_character_cannot_switch_off_under_notice() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, _) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    list_stranger_for_power(&mut scenario, hub_id);
-    announce(&mut scenario, hub_id);
-
-    ts::next_tx(&mut scenario, STRANGER);
-    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
-    let clock = clock::create_for_testing(scenario.ctx());
-    let mut req = hub.interact(string::utf8(b"set_power_grid"), scenario.ctx());
-    power_grid::set_power_grid(&mut hub, &mut req, false, &clock);
-    access::resolve(&hub, &mut req);
-    abort
-}
-
-#[test, expected_failure(abort_code = custody::EReceiptsOutstanding)]
-fun finish_refuses_before_the_notice_runs_out() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-    finish(&mut scenario, hub_id, vector[LENS_ASSET], NOTICE_MS - 1);
-    abort
-}
-
-/// The owner cannot leave without the claims being written down.
-#[test, expected_failure(abort_code = custody::EStockNotListed)]
-fun finish_refuses_unlisted_stock() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-    finish(&mut scenario, hub_id, vector[], NOTICE_MS);
-    abort
-}
-
-/// A cancelled notice gives the operator a cap again, and the vault reopens.
-#[test]
-fun cancelled_notice_restores_the_operator() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    announce(&mut scenario, hub_id);
-
-    ts::next_tx(&mut scenario, OPERATOR);
-    let mut config = ts::take_shared<VaultConfig>(&scenario);
-    let notice = ts::take_from_sender<ReclaimNotice>(&scenario);
-    let operator = custody::cancel_reclaim(&mut config, notice, scenario.ctx());
-    assert!(config.reclaimable_at_ms().is_none());
-    transfer::public_transfer(operator, OPERATOR);
-    ts::return_shared(config);
-
-    set_deposits(&mut scenario, hub_id, true);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    // A later notice starts over.
-    announce(&mut scenario, hub_id);
-    scenario.end();
-}
-
 /// The module swap: the owner takes the hub out with receipts outstanding,
 /// leaves the items alone and resumes. Every holder is whole again.
 #[test]
@@ -1028,15 +836,13 @@ fun resume_with_the_stock_in_place_honours_old_receipts() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-    finish(&mut scenario, hub_id, vector[LENS_ASSET], NOTICE_MS);
+    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
 
     ts::next_tx(&mut scenario, OPERATOR);
     let config = ts::take_shared<VaultConfig>(&scenario);
     assert!(config.owed_assets() == vector[LENS_ASSET]);
     ts::return_shared(config);
 
-    restart_both(&mut scenario, hub_id, ship_id);
     install_inv2(&mut scenario, hub_id);
     record_unit(&mut scenario, lens_key());
     resume(&mut scenario, hub_id);
@@ -1055,8 +861,7 @@ fun reclaimed_vault_does_not_redeem() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-    finish(&mut scenario, hub_id, vector[LENS_ASSET], NOTICE_MS);
+    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
     check_out_from(&mut scenario, hub_id, ship_id, INV, 10);
     abort
 }
@@ -1069,9 +874,7 @@ fun reclaim_and_take_ore(scenario: &mut ts::Scenario): (ID, ID) {
     stock_ship_ore(scenario, ship_id, 2 * KG);
     create_vault(scenario, hub_id);
     check_in_to(scenario, hub_id, ship_id, INV, ORE_ASSET, 2 * KG);
-    announce(scenario, hub_id);
-    finish(scenario, hub_id, vector[ORE_ASSET], NOTICE_MS);
-    restart_both(scenario, hub_id, ship_id);
+    reclaim(scenario, hub_id, vector[ORE_ASSET]);
     take_ore_from_hub(scenario, hub_id, ship_id, KG / 2);
     record_unit(scenario, ore_key());
     (hub_id, ship_id)
@@ -1109,39 +912,7 @@ fun resume_refuses_an_unrecorded_unit() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    announce(&mut scenario, hub_id);
-    finish(&mut scenario, hub_id, vector[LENS_ASSET], NOTICE_MS);
+    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
     resume(&mut scenario, hub_id);
-    abort
-}
-
-/// Another vault's notice, however old, does not release this one's cap.
-#[test, expected_failure(abort_code = custody::EWrongNotice)]
-fun finish_refuses_another_vaults_notice() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, _) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    announce(&mut scenario, hub_id);
-    ts::next_tx(&mut scenario, OPERATOR);
-    let notice = ts::take_from_sender<ReclaimNotice>(&scenario);
-
-    let other_id = build_creation(&mut scenario, 8, STRANGER);
-    ts::next_tx(&mut scenario, STRANGER);
-    let mut registry = ts::take_shared<VaultRegistry>(&scenario);
-    let mut other = ts::take_shared_by_id<Entity>(&scenario, other_id);
-    let cap = ts::take_from_sender<AccessCap>(&scenario);
-    let (pending, _operator) = receipt::create_vault_with_held_cap(
-        &mut registry,
-        &mut other,
-        cap,
-        INV,
-        scenario.ctx(),
-    );
-    let other_config_id = object::id(receipt::pending_vault_config(&pending));
-    receipt::share_vault(pending);
-
-    ts::next_tx(&mut scenario, OPERATOR);
-    let mut config = ts::take_shared_by_id<VaultConfig>(&scenario, other_config_id);
-    let _operator_2 = custody::cancel_reclaim(&mut config, notice, scenario.ctx());
     abort
 }

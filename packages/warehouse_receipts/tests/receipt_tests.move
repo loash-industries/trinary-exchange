@@ -202,8 +202,8 @@ public(package) fun next_tx_game_sponsored(scenario: &mut ts::Scenario, signer: 
     ts::next_with_context(scenario, builder);
 }
 
-/// The owner adds 100 kg of fuel through the game's action.
-public(package) fun refuel(scenario: &mut ts::Scenario, entity_id: ID, owner: address) {
+/// The owner refuels and switches everything on, through the game's actions.
+fun power_up(scenario: &mut ts::Scenario, entity_id: ID, owner: address) {
     let fuel_id = grid_scenario::fuel_variant(
         scenario,
         7,
@@ -232,21 +232,9 @@ public(package) fun refuel(scenario: &mut ts::Scenario, entity_id: ID, owner: ad
     access::verify_owner(&e, &mut req, &cap);
     admin_service::verify_sponsor(&mut req, &acl, scenario.ctx());
     e.complete_request(req);
-    clock.destroy_for_testing();
     ts::return_immutable(fuel);
     ts::return_shared(acl);
-    ts::return_to_sender(scenario, cap);
-    ts::return_shared(e);
-}
 
-/// The owner refuels and switches everything on, through the game's actions.
-fun power_up(scenario: &mut ts::Scenario, entity_id: ID, owner: address) {
-    refuel(scenario, entity_id, owner);
-
-    ts::next_tx(scenario, owner);
-    let mut e = ts::take_shared_by_id<Entity>(scenario, entity_id);
-    let cap = ts::take_from_sender<AccessCap>(scenario);
-    let clock = clock::create_for_testing(scenario.ctx());
     let mut req = e.interact(string::utf8(b"set_fuel_bay"), scenario.ctx());
     grid_fuel::set_fuel_bay(&mut e, &mut req, FUEL_BAY_ID, true, &clock);
     access::verify_owner(&e, &mut req, &cap);
