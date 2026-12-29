@@ -17,7 +17,8 @@ Cycle 8: `create_vault` parks the world entity's owner `AccessCap` on the
 transferable. The adapter reads no world object.
 
 An operator can take the structure cap back with `custody::reclaim` at any time,
-which deletes the `OperatorCap`. The payout address stays as it is, and claims
+unless one has called `custody::renounce_reclaim` on the vault, which is
+permanent. Reclaiming deletes the `OperatorCap`. The payout address stays as it is, and claims
 keep paying it, until the vault is resumed and the holder of the new
 `OperatorCap` calls `update_operator`. An operator giving up the structure
 should first claim every pool and re-point the address.

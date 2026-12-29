@@ -5,7 +5,9 @@
 /// entity. `reclaim` gives it back to the operator at any time, whatever
 /// receipts are outstanding and with no notice to their holders. **A receipt is
 /// therefore only as good as the vault's operator**: nothing on chain stops them
-/// from reclaiming and taking the items.
+/// from reclaiming and taking the items, unless they have called
+/// `renounce_reclaim`, which cannot be undone. `vault::reclaim_renounced` tells
+/// a buyer which kind of vault a receipt is from.
 ///
 /// While the cap is out the vault is inert: nothing mints, redeems or runs
 /// upkeep (see `vault`). `resume_vault` takes the cap back under the same checks
@@ -52,6 +54,8 @@ const EWrongCollection: vector<u8> = b"Collection is not this vault's collection
 const EStockNotListed: vector<u8> = b"asset_ids must list every item the vault holds";
 #[error(code = 7)]
 const EClaimsNotCovered: vector<u8> = b"Entity holds less than the outstanding receipts claim";
+#[error(code = 8)]
+const EReclaimRenounced: vector<u8> = b"The operator has given up reclaiming this vault for good";
 
 // === Events ===
 
@@ -59,6 +63,13 @@ public struct DepositsOpenChangedEvent has copy, drop {
     entity_id: ID,
     vault_config_id: ID,
     open: bool,
+}
+
+/// The entity's owner cap can never leave the vault again.
+public struct ReclaimRenouncedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+    collection_id: ID,
 }
 
 /// The entity's owner cap left the vault for `new_owner`.
@@ -197,9 +208,26 @@ public fun move_stock(
     receipt::lock_item(config, entity, to_inventory_id, item, clock, ctx);
 }
 
+/// Give up `reclaim` on this vault for good, so that its receipts no longer
+/// depend on the operator's word. There is no way back: the structure stays in
+/// the vault even when no receipt is left. Selling the `OperatorCap` does not
+/// lift it. Everything else the operator can do stays: closing deposits, moving
+/// stock between the vault's Inventories and switching power, so they can still
+/// interrupt redemptions but not take the items.
+public fun renounce_reclaim(config: &mut VaultConfig, operator: &OperatorCap) {
+    config.assert_operator(operator);
+    assert!(!config.reclaim_renounced(), EReclaimRenounced);
+    config.renounce_reclaim();
+    event::emit(ReclaimRenouncedEvent {
+        entity_id: config.entity_id(),
+        vault_config_id: object::id(config),
+        collection_id: config.collection_id(),
+    });
+}
+
 /// Take the entity's owner cap back out of the vault, to `new_owner`: a wallet,
 /// or the address of the owner's Character, where the game keeps structure caps.
-/// A wrong address loses the structure.
+/// A wrong address loses the structure. Aborts after `renounce_reclaim`.
 ///
 /// `asset_ids` must list every item in the vault's Inventories (empty when they
 /// are empty). Those with receipts outstanding are kept in `vault::owed_assets`:
@@ -222,6 +250,7 @@ public fun reclaim(
 ) {
     config.assert_operator(&operator);
     assert!(config.entity_id() == entity.id(), EWrongEntity);
+    assert!(!config.reclaim_renounced(), EReclaimRenounced);
     vault::destroy_operator(operator);
     let owed = owed_of(config, collection, entity, asset_ids);
 

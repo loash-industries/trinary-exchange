@@ -4,7 +4,8 @@
 /// while the vault is running, burning a receipt is the only way to free them.
 /// The operator can end that at any time, without notice, by taking the entity
 /// back (see `custody::reclaim`): receipts still out are then only as good as
-/// the owner. A receipt is a bearer claim
+/// the owner. A vault whose operator called `custody::renounce_reclaim` has no
+/// such way out. A receipt is a bearer claim
 /// on exactly its amount: one unit is 0.0001 kg of a mass item or one unit item
 /// (see `vault`), and whoever holds it can redeem it.
 ///

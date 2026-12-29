@@ -171,7 +171,8 @@ parks the world entity's owner `AccessCap` on the config, so in Cycle 8 the
 `OperatorCap` *is* the hub's ownership. Its holder can take the `AccessCap` back
 with `custody::reclaim` at any time and without notice, whatever receipts are
 outstanding, and then remove the items: a receipt is only as good as the vault's
-operator. `custody::resume_vault` refuses unless the entity covers the receipts
+operator, unless they have called `custody::renounce_reclaim`, which blocks
+`reclaim` on that vault for good (`vault::reclaim_renounced`). `custody::resume_vault` refuses unless the entity covers the receipts
 left out again. `reclaim` deletes the `OperatorCap` and `resume_vault` mints a
 new one to whoever holds the entity's `AccessCap` then. In between nobody can
 re-point the address. The address is always one

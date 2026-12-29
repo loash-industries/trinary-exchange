@@ -245,6 +245,17 @@ fun reclaim(scenario: &mut ts::Scenario, hub_id: ID, asset_ids: vector<u64>) {
     ts::return_shared(config);
 }
 
+/// The holder of an `OperatorCap`, `sender`, renounces reclaiming the hub's vault.
+fun renounce(scenario: &mut ts::Scenario, sender: address) {
+    ts::next_tx(scenario, sender);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let operator = ts::take_from_sender<OperatorCap>(scenario);
+    custody::renounce_reclaim(&mut config, &operator);
+    assert!(config.reclaim_renounced());
+    ts::return_to_sender(scenario, operator);
+    ts::return_shared(config);
+}
+
 /// OPERATOR, holding the hub's cap again, resumes the vault.
 fun resume(scenario: &mut ts::Scenario, hub_id: ID) {
     ts::next_tx(scenario, OPERATOR);
@@ -785,6 +796,96 @@ fun reclaim_refuses_another_vaults_operator() {
         STRANGER,
         scenario.ctx(),
     );
+    abort
+}
+
+// === Renouncing reclaim ===
+
+/// Renounced, the cap stays put even with nothing owed.
+#[test, expected_failure(abort_code = custody::EReclaimRenounced)]
+fun renounced_vault_cannot_be_reclaimed() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    renounce(&mut scenario, OPERATOR);
+    reclaim(&mut scenario, hub_id, vector[]);
+    abort
+}
+
+/// Nor by whoever gets the `OperatorCap` next.
+#[test, expected_failure(abort_code = custody::EReclaimRenounced)]
+fun new_operator_cannot_reclaim_a_renounced_vault() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    // The hub was reclaimed and resumed before: that OperatorCap renounces too.
+    reclaim(&mut scenario, hub_id, vector[]);
+    resume(&mut scenario, hub_id);
+    renounce(&mut scenario, OPERATOR);
+    ts::next_tx(&mut scenario, OPERATOR);
+    let operator = ts::take_from_sender<OperatorCap>(&scenario);
+    transfer::public_transfer(operator, STRANGER);
+
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let collection = ts::take_shared<Collection>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let operator = ts::take_from_sender<OperatorCap>(&scenario);
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    custody::reclaim(
+        &mut config,
+        operator,
+        &collection,
+        &mut hub,
+        ticket,
+        vector[],
+        STRANGER,
+        scenario.ctx(),
+    );
+    abort
+}
+
+/// Everything but reclaim goes on: an operator can renounce on a vault already
+/// in use (here from version 1), add Inventories, and close and reopen deposits.
+#[test]
+fun renounced_vault_keeps_working() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    as_version_1(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    renounce(&mut scenario, OPERATOR);
+
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, false);
+    check_out_from(&mut scenario, hub_id, ship_id, INV, 4);
+    set_deposits(&mut scenario, hub_id, true);
+    check_in_to(&mut scenario, hub_id, ship_id, INV2, LENS_ASSET, 5);
+    assert_lens(&mut scenario, hub_id, 6, 5);
+    scenario.end();
+}
+
+/// A vault's reclaim is its own operator's to give up.
+#[test, expected_failure(abort_code = vault::EWrongOperator)]
+fun renounce_refuses_another_vaults_operator() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    let other_id = build_creation(&mut scenario, 8, STRANGER);
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let mut registry = ts::take_shared<VaultRegistry>(&scenario);
+    let mut other = ts::take_shared_by_id<Entity>(&scenario, other_id);
+    let cap = ts::take_from_sender<AccessCap>(&scenario);
+    let (_pending, operator) = receipt::create_vault_with_held_cap(
+        &mut registry,
+        &mut other,
+        cap,
+        INV,
+        scenario.ctx(),
+    );
+    custody::renounce_reclaim(&mut config, &operator);
     abort
 }
 

@@ -20,8 +20,9 @@
 /// every redemption and to what it leaves in the vault (ADR 0006), so holders of
 /// the last few receipts of an item may need to join them to redeem.
 ///
-/// `warehouse_receipts::custody` can hand the owner cap back at any time. The
-/// config is then *reclaimed*: it is
+/// `warehouse_receipts::custody` can hand the owner cap back at any time, unless
+/// the operator has renounced that for good (`reclaim_renounced`). The config is
+/// then *reclaimed*: it is
 /// shared for good, so it stays, but its `entity_id` is 0x0, which no entity
 /// has. Every mint, redemption and upkeep call checks `entity_id` first, in
 /// every published version of this package, so none of them works until
@@ -88,6 +89,10 @@ public struct Reclaimed has drop, store {
     /// reclaimed, so their supply can only fall.
     owed: vector<u64>,
 }
+
+/// Dynamic-field key on a `VaultConfig` whose operator gave up reclaiming it.
+/// Nothing removes it.
+public struct ReclaimRenouncedKey() has copy, drop, store;
 
 /// Dynamic-field key on a `VaultConfig`: base units per receipt unit of an asset.
 public struct UnitKey(u64) has copy, drop, store;
@@ -199,6 +204,10 @@ public(package) fun destroy_operator(cap: OperatorCap) {
     id.delete();
 }
 
+public(package) fun renounce_reclaim(config: &mut VaultConfig) {
+    df::add(&mut config.id, ReclaimRenouncedKey(), true);
+}
+
 /// Keep `variant`'s receipt unit on the config. A `Variant` is frozen, so it
 /// never goes stale.
 public(package) fun record_unit(config: &mut VaultConfig, variant: &Variant) {
@@ -260,6 +269,12 @@ public fun entity_id(config: &VaultConfig): ID { config.entity_id }
 /// The owner took the entity's cap back: the vault does nothing until resumed.
 public fun is_reclaimed(config: &VaultConfig): bool {
     df::exists(&config.id, ReclaimedKey())
+}
+
+/// The entity's owner cap can never leave this vault: only a redemption frees
+/// the items behind its receipts (see `receipt` for what no vault can stop).
+public fun reclaim_renounced(config: &VaultConfig): bool {
+    df::exists(&config.id, ReclaimRenouncedKey())
 }
 
 /// The entity this vault belongs to, reclaimed or not.
