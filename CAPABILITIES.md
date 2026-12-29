@@ -166,9 +166,13 @@ witness minted by an admin-registered adapter package
 ([`triex_hub_operator_adapter`](packages/triex_hub_operator_adapter/)). On every
 write the adapter checks that the caller's warehouse_receipts `OperatorCap` is
 the one issued for the collection's `VaultConfig` (`OperatorCap.vault_id`).
-warehouse_receipts mints exactly one per vault, in `create_vault`, which also
-parks the world entity's owner `AccessCap` on the config for good — so in
-Cycle 8 the `OperatorCap` *is* the hub's ownership. The address is always one
+warehouse_receipts keeps at most one per vault: `create_vault` mints it and
+parks the world entity's owner `AccessCap` on the config, so in Cycle 8 the
+`OperatorCap` *is* the hub's ownership. Its holder can take the `AccessCap` back
+with `custody::reclaim`, only once no receipt is outstanding for anything the
+vault holds; that deletes the `OperatorCap`, and `custody::resume_vault` mints a
+new one to whoever holds the entity's `AccessCap` then. In between nobody can
+re-point the address. The address is always one
 the hub's *current* operator chose — themselves or anyone they name — not
 whichever sender happened to deploy a pool first (pool creation itself writes
 nothing).

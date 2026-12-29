@@ -33,9 +33,39 @@ public fun check_in(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance {
+    let hub_inventory_id = config.inventory_id();
+    check_in_to(
+        config,
+        collection,
+        hub,
+        hub_inventory_id,
+        ship,
+        ship_cap,
+        ship_inventory_id,
+        asset_id,
+        quantity,
+        clock,
+        ctx,
+    )
+}
+
+/// `check_in` to any enabled Inventory of the vault.
+public fun check_in_to(
+    config: &VaultConfig,
+    collection: &mut Collection,
+    hub: &mut Entity,
+    hub_inventory_id: u64,
+    ship: &mut Entity,
+    ship_cap: &AccessCap,
+    ship_inventory_id: u64,
+    asset_id: u64,
+    quantity: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): Balance {
     let key = config.asset_key(asset_id);
     let item = withdraw(ship, ship_cap, ship_inventory_id, key, quantity, clock, ctx);
-    receipt::deposit_for_receipt(config, collection, hub, item, clock, ctx)
+    receipt::deposit_for_receipt_into(config, collection, hub, hub_inventory_id, item, clock, ctx)
 }
 
 /// Receipt to ship cargo: burn `balance` and put its items in the caller's
@@ -53,7 +83,46 @@ public fun check_out(
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    let item = receipt::redeem_receipt(config, collection, hub, balance, variant, clock, ctx);
+    let hub_inventory_id = config.inventory_id();
+    check_out_from(
+        config,
+        collection,
+        hub,
+        hub_inventory_id,
+        balance,
+        variant,
+        ship,
+        ship_cap,
+        ship_inventory_id,
+        clock,
+        ctx,
+    );
+}
+
+/// `check_out` from any enabled Inventory of the vault that holds the whole claim.
+public fun check_out_from(
+    config: &VaultConfig,
+    collection: &mut Collection,
+    hub: &mut Entity,
+    hub_inventory_id: u64,
+    balance: Balance,
+    variant: &Variant,
+    ship: &mut Entity,
+    ship_cap: &AccessCap,
+    ship_inventory_id: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    let item = receipt::redeem_receipt_from(
+        config,
+        collection,
+        hub,
+        hub_inventory_id,
+        balance,
+        variant,
+        clock,
+        ctx,
+    );
     deposit(ship, ship_cap, ship_inventory_id, item, clock, ctx);
 }
 

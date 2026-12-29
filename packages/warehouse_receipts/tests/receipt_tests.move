@@ -61,19 +61,19 @@ const STEP: u64 = 100_000;
 
 // === World setup, as the game server does it ===
 
-fun lens_key(): VariantKey { variant::new_key(tenant(), LENS, LENS_VARIANT) }
+public(package) fun lens_key(): VariantKey { variant::new_key(tenant(), LENS, LENS_VARIANT) }
 
-fun ore_key(): VariantKey { variant::new_key(tenant(), ORE, ORE_VARIANT) }
+public(package) fun ore_key(): VariantKey { variant::new_key(tenant(), ORE, ORE_VARIANT) }
 
 /// The world's frozen record of item variant `key`, as a client passes it to redeem.
-fun take_variant(scenario: &ts::Scenario, key: VariantKey): Variant {
+public(package) fun take_variant(scenario: &ts::Scenario, key: VariantKey): Variant {
     let registry = ts::take_shared<VariantRegistry>(scenario);
     let record_id = object::id_from_address(registry.derive_id(key));
     ts::return_shared(registry);
     ts::take_immutable_by_id<Variant>(scenario, record_id)
 }
 
-fun admin_action(
+public(package) fun admin_action(
     e: &mut Entity,
     acl: &AdminACL,
     name: vector<u8>,
@@ -87,7 +87,7 @@ fun admin_action(
 
 /// A Creation with a power grid, generator, fuel bay and one Inventory, the
 /// game's admin actions, and a transferable owner cap minted to `owner`.
-fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
+public(package) fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
     ts::next_tx(scenario, ADMIN);
     let mut registry = take_registry(scenario);
     let acl = take_acl(scenario);
@@ -180,7 +180,7 @@ fun build_creation(scenario: &mut ts::Scenario, id: u64, owner: address): ID {
     entity_id
 }
 
-fun ensure_admin_sponsors(scenario: &mut ts::Scenario) {
+public(package) fun ensure_admin_sponsors(scenario: &mut ts::Scenario) {
     ts::next_tx(scenario, ADMIN);
     let mut acl = take_acl(scenario);
     if (!admin_service::is_sponsor(&acl, ADMIN)) {
@@ -190,7 +190,7 @@ fun ensure_admin_sponsors(scenario: &mut ts::Scenario) {
 }
 
 /// Next tx: `signer` signs, the game (ADMIN) sponsors.
-fun next_tx_game_sponsored(scenario: &mut ts::Scenario, signer: address) {
+public(package) fun next_tx_game_sponsored(scenario: &mut ts::Scenario, signer: address) {
     let epoch = scenario.ctx().epoch();
     let timestamp = scenario.ctx().epoch_timestamp_ms();
     let rgp = scenario.ctx().reference_gas_price();
@@ -263,7 +263,7 @@ fun stock_ship(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
 }
 
 /// The game bridges `quantity` base units of ORE (a mass item) into the player's ship.
-fun stock_ship_ore(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
+public(package) fun stock_ship_ore(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
     stock_ship_with(scenario, ship_id, ORE, ORE_VARIANT, variant::mass(), ORE_VOLUME, quantity);
 }
 
@@ -331,7 +331,7 @@ fun dock(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID) {
 
 /// A powered hub owned by OPERATOR and a powered ship owned by PLAYER, docked,
 /// with 100 LENS aboard the ship. Returns `(hub_id, ship_id)`.
-fun world(scenario: &mut ts::Scenario): (ID, ID) {
+public(package) fun world(scenario: &mut ts::Scenario): (ID, ID) {
     setup(scenario);
     vault::init_for_testing(scenario.ctx());
     let hub_id = build_creation(scenario, HUB, OPERATOR);
@@ -344,7 +344,7 @@ fun world(scenario: &mut ts::Scenario): (ID, ID) {
 }
 
 /// OPERATOR turns the hub into a vault with the cap held in their wallet.
-fun create_vault(scenario: &mut ts::Scenario, hub_id: ID) {
+public(package) fun create_vault(scenario: &mut ts::Scenario, hub_id: ID) {
     ts::next_tx(scenario, OPERATOR);
     let mut registry = ts::take_shared<VaultRegistry>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
@@ -363,12 +363,12 @@ fun create_vault(scenario: &mut ts::Scenario, hub_id: ID) {
 }
 
 /// PLAYER checks `quantity` LENS in from their docked ship and keeps the receipt.
-fun check_in(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, quantity: u64) {
+public(package) fun check_in(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, quantity: u64) {
     check_in_asset(scenario, hub_id, ship_id, LENS_ASSET, quantity);
 }
 
 /// PLAYER checks `quantity` base units of `asset_id` in and keeps the receipt.
-fun check_in_asset(
+public(package) fun check_in_asset(
     scenario: &mut ts::Scenario,
     hub_id: ID,
     ship_id: ID,
@@ -1108,7 +1108,7 @@ fun anyone_can_refuel_a_vault() {
 
 /// OPERATOR lists a character for the vault's power permissions. Returns the
 /// character's id; its soulbound cap is in STRANGER's wallet.
-fun list_stranger_for_power(scenario: &mut ts::Scenario, hub_id: ID): ID {
+public(package) fun list_stranger_for_power(scenario: &mut ts::Scenario, hub_id: ID): ID {
     ts::next_tx(scenario, ADMIN);
     let mut registry = take_registry(scenario);
     let acl = take_acl(scenario);
@@ -1179,8 +1179,8 @@ fun listed_character_can_switch_power() {
 }
 
 /// The same listed character cannot move cargo, even through an action the
-/// game might add: cargo permissions have no rule and no main manifest.
-#[test, expected_failure(abort_code = access::EOwnerOnly)]
+/// game might add: every cargo action needs a marker only the vault can meet.
+#[test, expected_failure(abort_code = request::ERequestNotComplete)]
 fun listed_character_cannot_move_cargo() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
@@ -1209,5 +1209,6 @@ fun listed_character_cannot_move_cargo() {
     let _item = inv::withdraw(&mut hub, &mut req, lens_key(), 10, scenario.ctx());
     grid_load::assert_online(&mut hub, &mut req, &clock);
     access::resolve(&hub, &mut req);
+    hub.complete_request(req);
     abort
 }

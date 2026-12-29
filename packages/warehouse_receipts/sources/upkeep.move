@@ -29,12 +29,14 @@ use power::{
 };
 use std::string::String;
 use sui::{clock::Clock, transfer::Receiving};
-use warehouse_receipts::vault::{OperatorCap, VaultConfig};
+use warehouse_receipts::{receipt, vault::{OperatorCap, VaultConfig}};
 
 // === Errors ===
 
 #[error(code = 0)]
 const EWrongEntity: vector<u8> = b"Vault is bound to a different entity";
+#[error(code = 1)]
+const EInventoryNotEnabled: vector<u8> = b"Inventory does not back this vault's receipts";
 
 // === Public Functions: anyone ===
 
@@ -82,7 +84,7 @@ public fun fuel_bay_on(
     finish(config, entity, req, cap);
 }
 
-/// Ask for the vault's own Inventory to be powered. Only that module.
+/// Ask for the vault's primary Inventory to be powered. Only that module.
 public fun inventory_on(
     config: &mut VaultConfig,
     entity: &mut Entity,
@@ -91,8 +93,26 @@ public fun inventory_on(
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
+    let inventory_id = config.inventory_id();
+    enabled_inventory_on(config, entity, cap, action, inventory_id, clock, ctx);
+}
+
+/// `inventory_on` for any Inventory that backs the vault's receipts.
+public fun enabled_inventory_on(
+    config: &mut VaultConfig,
+    entity: &mut Entity,
+    cap: Receiving<AccessCap>,
+    action: String,
+    inventory_id: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    assert!(
+        receipt::enabled_inventories(config, entity).contains(&inventory_id),
+        EInventoryNotEnabled,
+    );
     let mut req = start(config, entity, action, ctx);
-    grid_load::set_desired_state(entity, &mut req, config.inventory_id(), true, clock);
+    grid_load::set_desired_state(entity, &mut req, inventory_id, true, clock);
     finish(config, entity, req, cap);
 }
 
