@@ -438,6 +438,14 @@ public(package) fun enable_redeem(
         inventory::withdraw_requirement(inventory_id, any, any, any, any),
     ];
     enable(entity, cap, redeem_action_for(config, inventory_id), requirements, ctx);
+    emit_inventory_enabled(config, entity, inventory_id);
+}
+
+public(package) fun emit_inventory_enabled(
+    config: &VaultConfig,
+    entity: &Entity,
+    inventory_id: u64,
+) {
     event::emit(InventoryEnabledEvent {
         entity_id: entity.id(),
         vault_config_id: object::id(config),
@@ -571,6 +579,12 @@ fun pop_redeem(req: &mut Request) {
 }
 
 // === Test Functions ===
+
+/// `(entity_id, vault_config_id, inventory_id)`.
+#[test_only]
+public fun enabled_fields(e: &InventoryEnabledEvent): (ID, ID, u64) {
+    (e.entity_id, e.vault_config_id, e.inventory_id)
+}
 
 /// `(balance_id, asset_id, key, quantity, amount, receipt_decimals, depositor)`.
 #[test_only]

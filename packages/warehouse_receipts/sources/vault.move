@@ -209,14 +209,14 @@ public(package) fun renounce_reclaim(config: &mut VaultConfig) {
 }
 
 /// Keep `variant`'s receipt unit on the config. A `Variant` is frozen, so it
-/// never goes stale.
-public(package) fun record_unit(config: &mut VaultConfig, variant: &Variant) {
+/// never goes stale. Returns whether it was new.
+public(package) fun record_unit(config: &mut VaultConfig, variant: &Variant): bool {
     let key = variant.key();
     assert!(key.tenant() == config.tenant, EWrongTenant);
     let unit_key = UnitKey(asset_id(&key));
-    if (!df::exists(&config.id, unit_key)) {
-        df::add(&mut config.id, unit_key, receipt_unit(variant));
-    }
+    let is_new = !df::exists(&config.id, unit_key);
+    if (is_new) df::add(&mut config.id, unit_key, receipt_unit(variant));
+    is_new
 }
 
 public(package) fun recorded_unit(config: &VaultConfig, asset_id: u64): u64 {

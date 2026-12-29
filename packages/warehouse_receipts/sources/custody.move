@@ -33,7 +33,7 @@ use power::{
     power_grid::SwitchGrid
 };
 use sui::{clock::Clock, event, transfer::Receiving, vec_set};
-use variant::variant::Variant;
+use variant::variant::{Variant, VariantKey};
 use warehouse_receipts::{receipt, vault::{Self, OperatorCap, VaultConfig}};
 
 // === Errors ===
@@ -63,6 +63,32 @@ public struct DepositsOpenChangedEvent has copy, drop {
     entity_id: ID,
     vault_config_id: ID,
     open: bool,
+}
+
+/// Anyone may dock at the vault now.
+public struct DockingOpenedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+}
+
+/// The vault now knows that a receipt unit of `asset_id` is `unit` base units.
+public struct UnitRecordedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+    asset_id: u64,
+    unit: u64,
+}
+
+/// `quantity` base units moved between two of the vault's Inventories. No
+/// receipt was minted or burned for the world's withdraw and deposit events.
+public struct StockMovedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+    asset_id: u64,
+    key: VariantKey,
+    quantity: u64,
+    from_inventory_id: u64,
+    to_inventory_id: u64,
 }
 
 /// The entity's owner cap can never leave the vault again.
@@ -114,7 +140,8 @@ public fun add_inventory(
 
     let (cap, borrowed) = config.lend_cap(ticket);
     if (add_deposit) receipt::enable_deposits(config, entity, &cap, inventory_id, ctx);
-    if (add_redeem) receipt::enable_redeem(config, entity, &cap, inventory_id, ctx);
+    if (add_redeem) receipt::enable_redeem(config, entity, &cap, inventory_id, ctx)
+    else receipt::emit_inventory_enabled(config, entity, inventory_id);
     // A vault created by version 1 has cargo rules for its first Inventory only.
     receipt::set_cargo_rules(entity, &cap, ctx);
     config.take_back_cap(cap, borrowed);
@@ -131,12 +158,23 @@ public fun open_docking(
     let (cap, borrowed) = config.lend_cap(ticket);
     receipt::open_docking(entity, &cap, ctx);
     config.take_back_cap(cap, borrowed);
+    event::emit(DockingOpenedEvent {
+        entity_id: entity.id(),
+        vault_config_id: object::id(config),
+    });
 }
 
 /// Keep `variant`'s receipt unit on the vault. `resume_vault` needs it for every
 /// asset in `vault::owed_assets`; call this first, in the same transaction or earlier.
 public fun record_unit(config: &mut VaultConfig, variant: &Variant) {
-    config.record_unit(variant);
+    if (config.record_unit(variant)) {
+        event::emit(UnitRecordedEvent {
+            entity_id: config.home_entity_id(),
+            vault_config_id: object::id(config),
+            asset_id: vault::asset_id(&variant.key()),
+            unit: vault::receipt_unit(variant),
+        });
+    }
 }
 
 // === Public Functions: operator ===
@@ -206,6 +244,15 @@ public fun move_stock(
     let key = config.asset_key(asset_id);
     let item = receipt::free_item(config, entity, from_inventory_id, key, quantity, clock, ctx);
     receipt::lock_item(config, entity, to_inventory_id, item, clock, ctx);
+    event::emit(StockMovedEvent {
+        entity_id: entity.id(),
+        vault_config_id: object::id(config),
+        asset_id,
+        key,
+        quantity,
+        from_inventory_id,
+        to_inventory_id,
+    });
 }
 
 /// Give up `reclaim` on this vault for good, so that its receipts no longer
@@ -398,6 +445,34 @@ fun emit_deposits_open(config: &VaultConfig, open: bool) {
 }
 
 // === Test Functions ===
+
+/// `(entity_id, open)`.
+#[test_only]
+public fun deposits_open_fields(e: &DepositsOpenChangedEvent): (ID, bool) { (e.entity_id, e.open) }
+
+/// `(entity_id, asset_id, unit)`.
+#[test_only]
+public fun unit_recorded_fields(e: &UnitRecordedEvent): (ID, u64, u64) {
+    (e.entity_id, e.asset_id, e.unit)
+}
+
+/// `(entity_id, asset_id, key, quantity, from_inventory_id, to_inventory_id)`.
+#[test_only]
+public fun stock_moved_fields(e: &StockMovedEvent): (ID, u64, VariantKey, u64, u64, u64) {
+    (e.entity_id, e.asset_id, e.key, e.quantity, e.from_inventory_id, e.to_inventory_id)
+}
+
+/// `(entity_id, owed, new_owner)`.
+#[test_only]
+public fun reclaimed_fields(e: &VaultReclaimedEvent): (ID, vector<u64>, address) {
+    (e.entity_id, e.owed, e.new_owner)
+}
+
+/// `(entity_id, inventory_id, operator_cap_id)`.
+#[test_only]
+public fun resumed_fields(e: &VaultResumedEvent): (ID, u64, ID) {
+    (e.entity_id, e.inventory_id, e.operator_cap_id)
+}
 
 /// Put a vault with one Inventory in the state version 1 of this package left it
 /// in: cargo rules per action, no `Dock` rule.

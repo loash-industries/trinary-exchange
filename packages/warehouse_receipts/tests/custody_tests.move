@@ -16,7 +16,7 @@ use inventory::inventory as inv;
 use multicoin::multicoin::{Self, Balance, Collection};
 use power::{grid_load, power_grid};
 use std::string;
-use sui::{clock, test_scenario as ts};
+use sui::{clock, event, test_scenario as ts};
 use variant::variant::VariantKey;
 use warehouse_receipts::{
     custody,
@@ -80,6 +80,33 @@ fun install_inv2(scenario: &mut ts::Scenario, hub_id: ID) {
     clock.destroy_for_testing();
     ts::return_shared(acl);
     ts::return_shared(hub);
+}
+
+fun uninstall_inv2(scenario: &mut ts::Scenario, hub_id: ID) {
+    ts::next_tx(scenario, ADMIN);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let acl = take_acl(scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let mut req = inv::uninstall(&mut hub, INV2, &clock, scenario.ctx());
+    admin_service::verify_admin(&mut req, &acl, scenario.ctx());
+    hub.complete_request(req);
+    clock.destroy_for_testing();
+    ts::return_shared(acl);
+    ts::return_shared(hub);
+}
+
+fun assert_deposits_open_event(hub_id: ID, open: bool) {
+    let events = event::events_by_type<custody::DepositsOpenChangedEvent>();
+    assert!(events.length() == 1);
+    let (entity_id, now_open) = custody::deposits_open_fields(&events[0]);
+    assert!(entity_id == hub_id && now_open == open);
+}
+
+fun assert_inventory_enabled_event(hub_id: ID, inventory_id: u64) {
+    let events = event::events_by_type<receipt::InventoryEnabledEvent>();
+    assert!(events.length() == 1);
+    let (entity_id, _, enabled_id) = receipt::enabled_fields(&events[0]);
+    assert!(entity_id == hub_id && enabled_id == inventory_id);
 }
 
 /// OPERATOR, holding the hub's cap, bridges 40 LENS from the game into `inventory_id`.
@@ -507,6 +534,11 @@ fun operator_moves_stock_between_inventories() {
         &clock,
         scenario.ctx(),
     );
+    let moved = event::events_by_type<custody::StockMovedEvent>();
+    assert!(moved.length() == 1);
+    let (entity_id, asset_id, key, quantity, from, to) = custody::stock_moved_fields(&moved[0]);
+    assert!(entity_id == hub_id && asset_id == LENS_ASSET && key == lens_key());
+    assert!(quantity == 7 && from == INV && to == INV2);
     clock.destroy_for_testing();
     ts::return_to_sender(&scenario, operator);
     ts::return_shared(hub);
@@ -552,6 +584,7 @@ fun version_1_vault_gets_every_new_feature() {
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
     custody::open_docking(&mut config, &mut hub, ticket, scenario.ctx());
+    assert!(event::events_by_type<custody::DockingOpenedEvent>().length() == 1);
     ts::return_shared(hub);
     ts::return_shared(config);
     dock_new_ship(&mut scenario, hub_id);
@@ -607,6 +640,78 @@ fun closed_vault_refuses_deposits() {
     set_deposits(&mut scenario, hub_id, false);
     check_in(&mut scenario, hub_id, ship_id, 10);
     abort
+}
+
+// === Events ===
+
+/// Every step of a vault's life is announced, in the transaction that takes it.
+#[test]
+fun custody_changes_emit_events() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+
+    set_deposits(&mut scenario, hub_id, false);
+    assert_deposits_open_event(hub_id, false);
+    set_deposits(&mut scenario, hub_id, true);
+    assert_deposits_open_event(hub_id, true);
+
+    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
+    let reclaimed = event::events_by_type<custody::VaultReclaimedEvent>();
+    assert!(reclaimed.length() == 1);
+    let (entity_id, owed, new_owner) = custody::reclaimed_fields(&reclaimed[0]);
+    assert!(entity_id == hub_id && owed == vector[LENS_ASSET] && new_owner == OPERATOR);
+
+    // Recorded while reclaimed, under the entity the vault belongs to, and once.
+    record_unit(&mut scenario, lens_key());
+    let recorded = event::events_by_type<custody::UnitRecordedEvent>();
+    assert!(recorded.length() == 1);
+    let (entity_id, asset_id, unit) = custody::unit_recorded_fields(&recorded[0]);
+    assert!(entity_id == hub_id && asset_id == LENS_ASSET && unit == 1);
+    record_unit(&mut scenario, lens_key());
+    assert!(event::events_by_type<custody::UnitRecordedEvent>().is_empty());
+
+    resume(&mut scenario, hub_id);
+    let resumed = event::events_by_type<custody::VaultResumedEvent>();
+    assert!(resumed.length() == 1);
+    let (entity_id, inventory_id, operator_cap_id) = custody::resumed_fields(&resumed[0]);
+    assert!(entity_id == hub_id && inventory_id == INV);
+    assert_inventory_enabled_event(hub_id, INV);
+    ts::next_tx(&mut scenario, OPERATOR);
+    assert!(
+        ts::most_recent_id_for_sender<OperatorCap>(&scenario) == option::some(operator_cap_id),
+    );
+
+    renounce(&mut scenario, OPERATOR);
+    assert!(event::events_by_type<custody::ReclaimRenouncedEvent>().length() == 1);
+    scenario.end();
+}
+
+/// An Inventory that was away while deposits reopened keeps its redeem action, so
+/// `add_inventory` only adds the deposit one. That is announced as well.
+#[test]
+fun add_inventory_always_emits_an_event() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    assert_inventory_enabled_event(hub_id, INV2);
+
+    set_deposits(&mut scenario, hub_id, false);
+    uninstall_inv2(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, true);
+    install_inv2(&mut scenario, hub_id);
+    ts::next_tx(&mut scenario, PLAYER);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(hub.has_owner_action(b"wr_redeem_82".to_string()));
+    assert!(!hub.has_owner_action(b"wr_deposit_82".to_string()));
+    ts::return_shared(hub);
+
+    add_inv2(&mut scenario, hub_id);
+    assert_inventory_enabled_event(hub_id, INV2);
+    scenario.end();
 }
 
 // === Reclaim ===

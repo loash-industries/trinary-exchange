@@ -563,6 +563,9 @@ For operators and owners:
 | `receipt::ReceiptMintedEvent` | A deposit |
 | `receipt::ReceiptRedeemedEvent` | A redemption |
 | `custody::DepositsOpenChangedEvent` | Deposits closed or opened |
+| `custody::DockingOpenedEvent` | `open_docking` ran on the vault |
+| `custody::UnitRecordedEvent` | An item's receipt unit was recorded for the first time |
+| `custody::StockMovedEvent` | The operator moved items between Inventories. No receipt changed |
 | `custody::VaultReclaimedEvent` | The structure left the vault. Lists the items owed |
 | `custody::VaultResumedEvent` | It came back, with a new `OperatorCap` |
 | `custody::ReclaimRenouncedEvent` | Reclaiming was given up for good |
@@ -571,6 +574,9 @@ In the mint and redeem events, `quantity` is in the world's base units and `amou
 in receipt units. `receipt_decimals` applies to `amount`. Transfers, splits, joins
 and burns are reported by `multicoin`. A redemption emits a `multicoin` burn event
 as well, so a burn alone does not mean a receipt was discarded.
+
+Power, docking and access rule changes are reported by the world contracts, as is
+the Inventory each deposit or redemption used (`ItemDeposited`, `ItemWithdrawn`).
 
 ## Source
 
