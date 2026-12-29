@@ -258,7 +258,7 @@ fun power_up(scenario: &mut ts::Scenario, entity_id: ID, owner: address) {
 }
 
 /// The game bridges `quantity` LENS into the player's ship (owner signs, game sponsors).
-fun stock_ship(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
+public(package) fun stock_ship(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
     stock_ship_with(scenario, ship_id, LENS, LENS_VARIANT, variant::units(), LENS_VOLUME, quantity);
 }
 
@@ -475,7 +475,12 @@ fun ore_vault(scenario: &mut ts::Scenario, quantity: u64): (ID, ID) {
 
 /// PLAYER redeems `receipt` into their docked ship, in a transaction of its own,
 /// passing the world record of its item variant.
-fun redeem_into_ship(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, receipt: Balance) {
+public(package) fun redeem_into_ship(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    receipt: Balance,
+) {
     let asset_id = receipt.asset_id();
     let key = variant::new_key(tenant(), asset_id & 0xFFFF_FFFF, asset_id >> 32);
     redeem_with_variant(scenario, hub_id, ship_id, receipt, key);
@@ -581,7 +586,7 @@ fun redeem_with_another_variant_aborts() {
 
 /// Strict 1:1, no reserve: with 1.0050 kg in the vault, redeeming 1.0000 kg
 /// would leave 0.0050 kg, which the world refuses.
-#[test, expected_failure(abort_code = inventory::item::ERemainderBelowMinimum)]
+#[test, expected_failure(abort_code = receipt::EMinimumAmount)]
 fun mass_redeem_cannot_leave_under_0_01_kg() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_vault(&mut scenario, 1_005_000_000);
@@ -596,7 +601,7 @@ fun mass_redeem_cannot_leave_under_0_01_kg() {
 }
 
 /// A receipt under 0.01 kg cannot be redeemed on its own.
-#[test, expected_failure(abort_code = inventory::item::EBelowMinimum)]
+#[test, expected_failure(abort_code = receipt::EMinimumAmount)]
 fun mass_redeem_under_0_01_kg_aborts() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_vault(&mut scenario, KG);

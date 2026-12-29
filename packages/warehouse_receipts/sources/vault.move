@@ -68,6 +68,8 @@ const MAX_U32: u64 = 0xFFFF_FFFF;
 /// Decimals the game keeps (world `inventory::item`): finer base units move only
 /// in whole steps of 10^(decimals - 4).
 const GAME_DECIMALS: u8 = 4;
+/// Decimals of the smallest amount the world moves (`inventory::item`).
+const MIN_SPLIT_DECIMALS: u8 = 2;
 
 // === Structs ===
 
@@ -102,8 +104,8 @@ public struct VaultConfig has key {
     id: UID,
     /// World entity the receipts are backed by; 0x0 while reclaimed.
     entity_id: ID,
-    /// The primary Inventory: the one the functions without an `inventory_id`
-    /// argument use. Any other enabled Inventory backs the receipts equally.
+    /// The primary Inventory: deposits fill it first and redemptions try it
+    /// first. Every other enabled Inventory backs the receipts equally.
     inventory_id: u64,
     /// The entity's tenant; every receipt asset is a variant in it.
     tenant: String,
@@ -309,6 +311,12 @@ public fun total_supply(collection: &Collection, asset_id: u64): u64 {
 /// for mass items (10^5, 0.0001 kg), 1 for unit items.
 public fun unit_for_decimals(decimals: u8): u64 {
     if (decimals > GAME_DECIMALS) std::u64::pow(10, decimals - GAME_DECIMALS) else 1
+}
+
+/// The least the world moves of an item with `decimals`, and the smallest stack
+/// it leaves, in base units: 0.01 kg for mass items, 1 for unit items.
+public(package) fun smallest_move(decimals: u8): u64 {
+    if (decimals > MIN_SPLIT_DECIMALS) std::u64::pow(10, decimals - MIN_SPLIT_DECIMALS) else 1
 }
 
 /// Display decimals of a receipt for an item with `decimals`: 4 for mass items

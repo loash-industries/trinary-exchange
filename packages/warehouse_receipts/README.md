@@ -31,10 +31,11 @@ works underneath, what limits it, and who is allowed to do what.
 
 1. One receipt is an exact claim on one item type and variant in one
    vault. Receipts for the same item in the same vault are interchangeable.
-2. A receipt names an item, not a compartment. It redeems from any of the
-   structure's Inventories that backs the vault and holds enough.
+2. A receipt names an item, not a compartment. Nobody picks an Inventory: deposits
+   fill the ones backing the vault in order, and a redemption draws on as many as
+   it needs.
 3. Depositing and redeeming both need a ship or structure **docked** at the
-   vault, and the Inventories involved must be **online**. Holding, sending and
+   vault, and Inventories must be **online**; those that are not are passed over. Holding, sending and
    trading receipts need neither.
 4. While a vault is running, burning a receipt is the only way items leave it,
    apart from what the [game server](#what-no-vault-can-prevent) can do.
@@ -113,15 +114,15 @@ flowchart TD
     C -- no --> X2[Refused: power the ship's Inventory or lower the amount]
     C -- yes --> D{Vault running?}
     D -- no --> X3[Refused: vault is reclaimed]
-    D -- yes --> E{Deposits open, and this Inventory backs the vault?}
-    E -- no --> X4[Refused: closed, or anyone can call add_inventory]
-    E -- yes --> F{Ship docked at the vault?}
-    F -- no --> X5[Refused: dock first]
-    F -- yes --> G{Room left in this Inventory?}
-    G -- no --> X6[Refused: try another Inventory]
-    G -- yes --> H{Vault's Inventory online?}
+    D -- yes --> E{Deposits open?}
+    E -- no --> X4[Refused: the operator closed the vault]
+    E -- yes --> H{Any of the vault's Inventories online?}
     H -- no --> X7[Refused: anyone can refuel and switch on]
-    H -- yes --> I[Items locked, receipt minted]
+    H -- yes --> G{Room in the online ones together?}
+    G -- no --> X6[Refused: lower the amount]
+    G -- yes --> F{Ship docked at the vault?}
+    F -- no --> X5[Refused: dock first]
+    F -- yes --> I[Items locked, one receipt minted]
 ```
 
 **Under the hood.** `port::check_in` runs these steps in one transaction:
@@ -131,13 +132,20 @@ flowchart TD
 2. It deposits them through the vault's `wr_deposit` action. That action, and the
    structure's access rule for incoming cargo, both require a `Mint` marker that
    only this package can supply.
-3. It mints `quantity / unit` receipts and emits `ReceiptMintedEvent`.
+3. It mints one receipt of `quantity / unit` units and emits one
+   `ReceiptMintedEvent`, for the total.
+
+**Where the items go.** The primary Inventory (the one named when the vault was
+created) is filled first, then the others in the order they were installed. Cargo
+that does not fit in one goes on in the next. The world cannot split an `Item`, so
+in that case `check_in` puts the items back in the ship and withdraws them again in
+parts. For mass items no part is under
+[0.01 kg](#redeem-a-receipt-for-items).
 
 | Call | Use it to |
 |---|---|
-| `port::check_in` | Deposit from a ship into the vault's primary Inventory |
-| `port::check_in_to` | The same, into an Inventory you choose |
-| `receipt::deposit_for_receipt`, `deposit_for_receipt_into` | Deposit an `Item` your transaction already holds |
+| `port::check_in` | Deposit from a ship, spread over the vault's Inventories as needed |
+| `receipt::deposit_for_receipt` | Deposit an `Item` your transaction already holds. It goes whole into the first Inventory with room for it |
 
 No approval is needed from the operator, and the game server does not take part
 in the deposit itself. It does sponsor the docking before it.
@@ -184,14 +192,14 @@ flowchart TD
     B -- no --> X1[Refused: wait for a resume, or sell the receipt]
     B -- yes --> C{Receipt from this vault, with its matching item record?}
     C -- no --> X2[Refused]
-    C -- yes --> D{Chosen Inventory holds the whole amount?}
-    D -- "no, but others hold some" --> S[Split the receipt and redeem from each] --> D
-    D -- "no, nor do the others" --> X3[Vault is short: see What no vault can prevent]
+    C -- yes --> F{Any of the vault's Inventories online?}
+    F -- no --> X4[Refused: anyone can refuel and switch on]
+    F -- yes --> D{Online ones together hold the whole amount?}
+    D -- "no, but offline ones hold the rest" --> S[Refused: anyone can switch them on]
+    D -- "no, nor do the offline ones" --> X3[Vault is short: see What no vault can prevent]
     D -- yes --> E{"Mass item: at least 0.01 kg taken, and 0 or at least 0.01 kg left?"}
     E -- no --> J[Refused: join receipts or change the amount]
-    E -- yes, or a counted item --> F{Vault's Inventory online?}
-    F -- no --> X4[Refused: anyone can refuel and switch on]
-    F -- yes --> G{Ship is yours, docked, has room and is online?}
+    E -- yes, or a counted item --> G{Ship is yours, docked, has room and is online?}
     G -- no --> X5[Refused: fix the ship]
     G -- yes --> H[Receipt burned, items in your ship]
 ```
@@ -206,14 +214,17 @@ object cannot be kept in a wallet, so it must land in an Inventory in the same
 transaction. The caller also passes the item's world `Variant` record, which is
 frozen and says how to convert units.
 
+**Where the items come from.** If one Inventory can pay the whole claim, the first
+that can does. Otherwise they are drained in order until it is paid. The burn and
+its `ReceiptRedeemedEvent` are for the total either way.
+
 | Call | Use it to |
 |---|---|
-| `port::check_out` | Redeem from the primary Inventory into a ship |
-| `port::check_out_from` | The same, from an Inventory you choose |
-| `receipt::redeem_receipt`, `redeem_receipt_from` | Get the `Item` and place it yourself in the same transaction |
+| `port::check_out` | Redeem into a ship, from as many Inventories as needed |
+| `receipt::redeem_receipt` | Get one `Item` and place it yourself in the same transaction. One Inventory must be able to pay all of it |
 
 **The 0.01 kg rule for mass items.** The world refuses to move less than 0.01 kg
-(100 units), or to leave a stack above zero but below that. Say an Inventory holds
+(100 units), or to leave a stack above zero but below that. Say a vault holds
 150 units, with 60 owned by one person and 90 by another:
 
 - Neither can redeem alone, because both amounts are under 100.
@@ -221,6 +232,12 @@ frozen and says how to convert units.
 - Whoever joins all 150 can redeem them together.
 
 Counted items have no such minimum.
+
+The rule applies to every stack, and `check_out` divides the claim so that each part
+and each remainder meets it. In rare cases only stacks of a few hundredths of a
+kilogram are left and none can pay: 150 units in each of two Inventories cannot pay
+200. `check_out` then combines them in one Inventory first. That counts as a
+deposit, so it needs deposits open and room.
 
 ### Check a vault before you rely on it
 
@@ -307,13 +324,17 @@ resume.
 |---|---|---|
 | Stop new deposits | `custody::close_deposits` | Redeeming continues |
 | Accept deposits again | `custody::open_deposits` | A separate transaction from closing |
-| Move items between the vault's Inventories | `custody::move_stock` | Deposits must be open. The world's 0.01 kg rule applies |
 | Switch the grid on or off | `upkeep::set_power_grid` | Off blocks deposits and redemptions until someone switches it on |
 | Let a crew run power from the game | `upkeep::follow_manifest_for_power` | Power only, never cargo. To undo it, empty the list or point to another |
 | Choose who receives the operator's share of trading fees | [`triex_hub_operator_adapter`](../triex_hub_operator_adapter/README.md) | Anyone can trigger the payout, which always goes to the chosen address |
 
 The operator cannot mint receipts without a deposit, take back someone's receipt,
-or remove items while the vault runs.
+choose where items are kept, or remove them while the vault runs.
+
+**Before the game removes an Inventory,** its items have to leave: the world destroys
+whatever is inside. The operator has no call to move them to another Inventory.
+Either holders redeem them, or the operator [reclaims](#reclaim-the-structure),
+moves the items and resumes. A renounced vault has only the first way.
 
 ### Reclaim the structure
 
@@ -404,7 +425,7 @@ the same transaction, as the
 | Switch a generator, fuel bay or module off | ❌ | ❌ | ✅ | ❌ | |
 | Enable a new Inventory, `open_docking`, `record_unit` | ✅ | ✅ | ✅ | ✅ | |
 | Install or uninstall an Inventory | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Close or open deposits, move stock | ❌ | ❌ | ❌ | ✅ | |
+| Close or open deposits | ❌ | ❌ | ❌ | ✅ | |
 | Choose the power crew, set the fee payout address | ❌ | ❌ | ❌ | ✅ | |
 | Reclaim | ❌ | ❌ | ❌ | ✅ unless renounced | |
 | Renounce reclaiming | ❌ | ❌ | ❌ | ✅ | |
@@ -439,8 +460,8 @@ flowchart TD
 ```
 
 The markers sit in the access rule as well as in the vault's actions, so an action
-added under the same name does not get around them. `move_stock` uses both markers
-in one call: what leaves one Inventory enters another, and no receipt changes.
+added under the same name does not get around them. When `check_out` combines small
+stacks it uses both markers in one call: what leaves one Inventory enters another.
 
 Releasing or abandoning a structure needs its owner cap too. The vault has no
 function for either, so neither can happen while it runs.
@@ -482,7 +503,7 @@ old receipts too. Check `is_solvent` before depositing.
 - Depositing and redeeming happen at the structure, with a docked ship. Only the
   receipt can travel.
 - Both sides must belong to the same game tenant.
-- One redemption draws on one Inventory. Split larger claims.
+- Stock in an Inventory without power cannot be redeemed until someone switches it on.
 - Mass amounts under 0.01 kg cannot be redeemed, nor be left behind.
 - Deposits are open to all, so anyone can fill a vault's capacity.
 - Receipts sent to a wrong address, or burned, are gone.
@@ -495,8 +516,7 @@ old receipts too. Check `is_solvent` before depositing.
 - These calls borrow the vault's owner cap, and a transaction can borrow it only
   once per vault: everything in `upkeep`, plus `add_inventory`, `open_docking`,
   `close_deposits`, `open_deposits` and `reclaim`. Use separate transactions.
-  Deposits, redemptions, `move_stock`, `record_unit` and `renounce_reclaim` do not
-  borrow it.
+  Deposits, redemptions, `record_unit` and `renounce_reclaim` do not borrow it.
 - That cap is a `Receiving` argument whose version changes with every use. Read it
   fresh, and retry if another transaction got there first.
 - `reclaim` must list every item type in stock in one transaction. Its practical
@@ -521,6 +541,9 @@ receipts. They differ in these ways:
 The version 1 functions stay callable after an upgrade, as Sui keeps old package
 versions. A vault created through the old version needs the same two calls.
 
+An app still calling version 1 to deposit or redeem uses the primary Inventory only.
+It cannot deposit once that is full, nor redeem what is kept in the others.
+
 ## Errors
 
 The error a user is most likely to meet, and what to do about it.
@@ -528,17 +551,21 @@ The error a user is most likely to meet, and what to do about it.
 | Error | Meaning | What helps |
 |---|---|---|
 | `receipt::EWrongEntity` | Wrong structure for this vault, or the vault is reclaimed | Check `vault::is_reclaimed` |
-| `receipt::EDepositsNotEnabled` | Deposits are closed, or this Inventory is not enabled | Another Inventory, or `add_inventory` |
-| `receipt::ERedeemNotEnabled` | This Inventory is not enabled | Another Inventory, or `add_inventory` |
+| `receipt::EDepositsNotEnabled` | Deposits are closed, or no Inventory is enabled | Wait, or `add_inventory` |
+| `receipt::ERedeemNotEnabled` | No installed Inventory is enabled | `add_inventory` |
+| `receipt::ENoRoom` | The online Inventories have no room for this | A smaller amount, or switch another on |
+| `receipt::ENotEnoughStock` | The online Inventories hold less than the claim | Switch the others on. If none is off, the vault is short |
+| `receipt::EMinimumAmount` | A mass amount under 0.01 kg, or one that would leave less than that | Join receipts, or change the amount |
+| `receipt::ENoSingleStack` | `redeem_receipt` found no Inventory that can pay it all | `port::check_out`, or split |
+| `receipt::ECannotCombine` | Small stacks have to be combined, but deposits are closed or there is no room | Change the amount |
 | `vault::EWrongCollection` | The receipt is from another vault | Redeem at its own vault |
 | `vault::EWrongVariant` | The `Variant` passed is not this receipt's item | Pass the matching record |
 | `core::entity::ENotDocked`, `EWrongSource` | The ship is not docked at the vault | Dock |
 | `core::access::EOwnerOnly` | The structure's rules refuse this caller | On docking at a version 1 vault, `open_docking` |
-| `inventory::EOverCapacity` | The receiving Inventory is full | Another Inventory, or a smaller amount |
-| `inventory::item::EInsufficientQuantity` | This Inventory holds less than the claim | Split, and redeem from several |
-| `inventory::item::EBelowMinimum` | A mass amount under 0.01 kg | Join receipts |
-| `inventory::item::ERemainderBelowMinimum` | Would leave a mass stack under 0.01 kg | Redeem all of it, or less |
-| `power::grid_load::EOutOfFuel`, `ENoGrant`, `EModuleOff` | An Inventory is not online | Refuel, then switch on |
+| `inventory::EOverCapacity` | The ship is full | Make room, or a smaller amount |
+| `inventory::item::EInsufficientQuantity` | The ship holds less than the deposit | A smaller amount |
+| `inventory::item::EBelowMinimum`, `ERemainderBelowMinimum` | The deposit is under 0.01 kg, or would leave less than that in the ship | Change the amount |
+| `power::grid_load::EOutOfFuel`, `ENoGrant`, `EModuleOff` | The ship's Inventory, or all of the vault's, are not online | Refuel, then switch on |
 
 For operators and owners:
 
@@ -565,7 +592,6 @@ For operators and owners:
 | `custody::DepositsOpenChangedEvent` | Deposits closed or opened |
 | `custody::DockingOpenedEvent` | `open_docking` ran on the vault |
 | `custody::UnitRecordedEvent` | An item's receipt unit was recorded for the first time |
-| `custody::StockMovedEvent` | The operator moved items between Inventories. No receipt changed |
 | `custody::VaultReclaimedEvent` | The structure left the vault. Lists the items owed |
 | `custody::VaultResumedEvent` | It came back, with a new `OperatorCap` |
 | `custody::ReclaimRenouncedEvent` | Reclaiming was given up for good |
@@ -576,7 +602,10 @@ and burns are reported by `multicoin`. A redemption emits a `multicoin` burn eve
 as well, so a burn alone does not mean a receipt was discarded.
 
 Power, docking and access rule changes are reported by the world contracts, as is
-the Inventory each deposit or redemption used (`ItemDeposited`, `ItemWithdrawn`).
+each Inventory a deposit or redemption used (`ItemDeposited`, `ItemWithdrawn`). There
+can be several per receipt event. Take vault totals from the receipt events: moves
+between the ship and itself (a split deposit) or between two of the vault's
+Inventories (combined stacks) show up as a withdrawal and a deposit there too.
 
 ## Source
 
@@ -584,6 +613,7 @@ the Inventory each deposit or redemption used (`ItemDeposited`, `ItemWithdrawn`)
 |---|---|
 | [`vault`](sources/vault.move) | The vault's record, units, minting and burning, trust views |
 | [`receipt`](sources/receipt.move) | Creating a vault, depositing, redeeming, solvency |
+| [`allocation`](sources/allocation.move) | The arithmetic of dividing an amount over Inventories |
 | [`custody`](sources/custody.move) | Inventories, deposits, reclaim, resume, renounce |
 | [`port`](sources/port.move) | One-call deposit and redeem for a docked ship |
 | [`upkeep`](sources/upkeep.move) | Power |

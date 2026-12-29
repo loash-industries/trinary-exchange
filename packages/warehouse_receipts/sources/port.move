@@ -19,8 +19,10 @@ use warehouse_receipts::{receipt, vault::VaultConfig};
 // === Public Functions ===
 
 /// Ship cargo to receipt: withdraw `quantity` of `asset_id` from the caller's
-/// docked `ship` and lock it in the vault. `quantity` is in the item's base
-/// units (1e-9 kg for mass); the receipt is in receipt units (see `vault`).
+/// docked `ship` and lock it in the vault, spread over its Inventories in order
+/// if the first has no room for all of it. `quantity` is in the item's base
+/// units (1e-9 kg for mass); the one receipt for the total is in receipt units
+/// (see `vault`).
 public fun check_in(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -33,44 +35,29 @@ public fun check_in(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance {
-    let hub_inventory_id = config.inventory_id();
-    check_in_to(
-        config,
-        collection,
-        hub,
-        hub_inventory_id,
-        ship,
-        ship_cap,
-        ship_inventory_id,
-        asset_id,
-        quantity,
-        clock,
-        ctx,
-    )
-}
-
-/// `check_in` to any enabled Inventory of the vault.
-public fun check_in_to(
-    config: &VaultConfig,
-    collection: &mut Collection,
-    hub: &mut Entity,
-    hub_inventory_id: u64,
-    ship: &mut Entity,
-    ship_cap: &AccessCap,
-    ship_inventory_id: u64,
-    asset_id: u64,
-    quantity: u64,
-    clock: &Clock,
-    ctx: &mut TxContext,
-): Balance {
     let key = config.asset_key(asset_id);
     let item = withdraw(ship, ship_cap, ship_inventory_id, key, quantity, clock, ctx);
-    receipt::deposit_for_receipt_into(config, collection, hub, hub_inventory_id, item, clock, ctx)
+    let decimals = item.decimals();
+    let mut plan = receipt::plan_deposit(config, hub, &item, clock);
+    if (plan.length() == 1) {
+        let (hub_inventory_id, _) = plan.pop();
+        receipt::lock_item(config, hub, hub_inventory_id, item, clock, ctx);
+    } else {
+        // Only a withdrawal divides a stack, so go back for each part.
+        deposit(ship, ship_cap, ship_inventory_id, item, clock, ctx);
+        let (hub_inventory_ids, parts) = plan.into_keys_values();
+        hub_inventory_ids.zip_do!(parts, |hub_inventory_id, part| {
+            let item = withdraw(ship, ship_cap, ship_inventory_id, key, part, clock, ctx);
+            receipt::lock_item(config, hub, hub_inventory_id, item, clock, ctx);
+        });
+    };
+    receipt::mint_receipt(config, collection, hub, key, quantity, decimals, ctx)
 }
 
 /// Receipt to ship cargo: burn `balance` and put its items in the caller's
-/// docked `ship`. `variant` is the world record of the receipt's item variant
-/// (see `receipt::redeem_receipt`).
+/// docked `ship`, from as many of the vault's Inventories as it takes. `variant`
+/// is the world record of the receipt's item variant (see
+/// `receipt::redeem_receipt`, also for the smallest amounts the world moves).
 public fun check_out(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -83,47 +70,8 @@ public fun check_out(
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    let hub_inventory_id = config.inventory_id();
-    check_out_from(
-        config,
-        collection,
-        hub,
-        hub_inventory_id,
-        balance,
-        variant,
-        ship,
-        ship_cap,
-        ship_inventory_id,
-        clock,
-        ctx,
-    );
-}
-
-/// `check_out` from any enabled Inventory of the vault that holds the whole claim.
-public fun check_out_from(
-    config: &VaultConfig,
-    collection: &mut Collection,
-    hub: &mut Entity,
-    hub_inventory_id: u64,
-    balance: Balance,
-    variant: &Variant,
-    ship: &mut Entity,
-    ship_cap: &AccessCap,
-    ship_inventory_id: u64,
-    clock: &Clock,
-    ctx: &mut TxContext,
-) {
-    let item = receipt::redeem_receipt_from(
-        config,
-        collection,
-        hub,
-        hub_inventory_id,
-        balance,
-        variant,
-        clock,
-        ctx,
-    );
-    deposit(ship, ship_cap, ship_inventory_id, item, clock, ctx);
+    receipt::redeem_receipt_as_items(config, collection, hub, balance, variant, clock, ctx)
+        .do!(|item| deposit(ship, ship_cap, ship_inventory_id, item, clock, ctx));
 }
 
 /// Withdraw from the caller's own Creation as its owner.

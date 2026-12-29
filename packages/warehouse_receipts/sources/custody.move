@@ -32,8 +32,8 @@ use power::{
     grid_load::OperateModule,
     power_grid::SwitchGrid
 };
-use sui::{clock::Clock, event, transfer::Receiving, vec_set};
-use variant::variant::{Variant, VariantKey};
+use sui::{event, transfer::Receiving, vec_set};
+use variant::variant::Variant;
 use warehouse_receipts::{receipt, vault::{Self, OperatorCap, VaultConfig}};
 
 // === Errors ===
@@ -77,18 +77,6 @@ public struct UnitRecordedEvent has copy, drop {
     vault_config_id: ID,
     asset_id: u64,
     unit: u64,
-}
-
-/// `quantity` base units moved between two of the vault's Inventories. No
-/// receipt was minted or burned for the world's withdraw and deposit events.
-public struct StockMovedEvent has copy, drop {
-    entity_id: ID,
-    vault_config_id: ID,
-    asset_id: u64,
-    key: VariantKey,
-    quantity: u64,
-    from_inventory_id: u64,
-    to_inventory_id: u64,
 }
 
 /// The entity's owner cap can never leave the vault again.
@@ -225,42 +213,11 @@ public fun open_deposits(
     emit_deposits_open(config, true);
 }
 
-/// Move `quantity` base units of `asset_id` between two of the vault's
-/// Inventories, e.g. to gather a stack a large receipt can redeem from at once.
-/// Needs deposits open.
-public fun move_stock(
-    config: &VaultConfig,
-    operator: &OperatorCap,
-    entity: &mut Entity,
-    from_inventory_id: u64,
-    to_inventory_id: u64,
-    asset_id: u64,
-    quantity: u64,
-    clock: &Clock,
-    ctx: &mut TxContext,
-) {
-    config.assert_operator(operator);
-    assert!(config.entity_id() == entity.id(), EWrongEntity);
-    let key = config.asset_key(asset_id);
-    let item = receipt::free_item(config, entity, from_inventory_id, key, quantity, clock, ctx);
-    receipt::lock_item(config, entity, to_inventory_id, item, clock, ctx);
-    event::emit(StockMovedEvent {
-        entity_id: entity.id(),
-        vault_config_id: object::id(config),
-        asset_id,
-        key,
-        quantity,
-        from_inventory_id,
-        to_inventory_id,
-    });
-}
-
 /// Give up `reclaim` on this vault for good, so that its receipts no longer
 /// depend on the operator's word. There is no way back: the structure stays in
 /// the vault even when no receipt is left. Selling the `OperatorCap` does not
-/// lift it. Everything else the operator can do stays: closing deposits, moving
-/// stock between the vault's Inventories and switching power, so they can still
-/// interrupt redemptions but not take the items.
+/// lift it. Everything else the operator can do stays: closing deposits and
+/// switching power, so they can still interrupt redemptions but not take the items.
 public fun renounce_reclaim(config: &mut VaultConfig, operator: &OperatorCap) {
     config.assert_operator(operator);
     assert!(!config.reclaim_renounced(), EReclaimRenounced);
@@ -454,12 +411,6 @@ public fun deposits_open_fields(e: &DepositsOpenChangedEvent): (ID, bool) { (e.e
 #[test_only]
 public fun unit_recorded_fields(e: &UnitRecordedEvent): (ID, u64, u64) {
     (e.entity_id, e.asset_id, e.unit)
-}
-
-/// `(entity_id, asset_id, key, quantity, from_inventory_id, to_inventory_id)`.
-#[test_only]
-public fun stock_moved_fields(e: &StockMovedEvent): (ID, u64, VariantKey, u64, u64, u64) {
-    (e.entity_id, e.asset_id, e.key, e.quantity, e.from_inventory_id, e.to_inventory_id)
 }
 
 /// `(entity_id, owed, new_owner)`.
