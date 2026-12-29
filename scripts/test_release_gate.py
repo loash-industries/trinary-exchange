@@ -41,6 +41,9 @@ class IndependentReleases(unittest.TestCase):
         data = json.loads(path.read_text())
         for pkg in RELEASABLE:
             data["packages"][pkg]["autoPropose"] = True
+        # Start every scenario with nothing unreleased, whatever this commit changes.
+        for pkg in RELEASABLE + (ADAPTER,):
+            data["packages"][pkg]["sourceHash"] = self.gate("source-hash", pkg).stdout.strip()
         path.write_text(json.dumps(data, indent=2) + "\n")
         self.git("add", "-A")
         self.commit("test: working tree")
@@ -122,10 +125,14 @@ class IndependentReleases(unittest.TestCase):
         self.assertEqual(self.changed("HEAD"), {})
 
     def test_records_match_the_published_sources(self):
-        # Every recorded sourceHash is the hash of the source on this commit:
-        # nothing has changed since the c8-live publish.
+        # Every recorded sourceHash is the hash of the source at its sourceCommit.
+        # Needs full history, so it reads the real repo, not the shallow clone.
+        records = json.loads((ROOT / f"deployments/{ENV}.json").read_text())["packages"]
         for pkg in RELEASABLE + (ADAPTER,):
-            self.gate("check", "--env", ENV, "--package", pkg, "--allow-unchanged")
+            rec = records[pkg]
+            p = run(ROOT, sys.executable, "scripts/release_gate.py",
+                    "source-hash", pkg, "--rev", rec["sourceCommit"])
+            self.assertEqual(p.stdout.strip(), rec["sourceHash"], pkg)
 
     def test_adding_an_env_is_not_a_change(self):
         # [environments] only names chains; a new env (ptu) must not make every
