@@ -29,7 +29,7 @@ use power::{
 };
 use std::string::String;
 use sui::{clock::Clock, transfer::Receiving};
-use warehouse_receipts::{receipt, vault::{OperatorCap, VaultConfig}};
+use warehouse_receipts::{receipt, vault::{OperatorCap, VaultConfig, VaultRegistry}};
 
 // === Errors ===
 
@@ -94,11 +94,26 @@ public fun inventory_on(
     ctx: &mut TxContext,
 ) {
     let inventory_id = config.inventory_id();
-    enabled_inventory_on(config, entity, cap, action, inventory_id, clock, ctx);
+    switch_inventory_on(config, entity, cap, action, inventory_id, clock, ctx);
 }
 
 /// `inventory_on` for any Inventory that backs the vault's receipts.
 public fun enabled_inventory_on(
+    registry: &VaultRegistry,
+    config: &mut VaultConfig,
+    entity: &mut Entity,
+    cap: Receiving<AccessCap>,
+    action: String,
+    inventory_id: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    registry.assert_current();
+    switch_inventory_on(config, entity, cap, action, inventory_id, clock, ctx);
+}
+
+/// Switch on Inventory `inventory_id`, which must back the vault's receipts.
+fun switch_inventory_on(
     config: &mut VaultConfig,
     entity: &mut Entity,
     cap: Receiving<AccessCap>,

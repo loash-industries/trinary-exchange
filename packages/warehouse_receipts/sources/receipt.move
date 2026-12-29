@@ -94,6 +94,9 @@ const ENoSingleStack: vector<u8> =
 #[error(code = 16)]
 const ECannotCombine: vector<u8> =
     b"Stacks too small to pay this separately, and none can take the others now";
+#[error(code = 17)]
+const EShortOfItem: vector<u8> =
+    b"The vault holds less of this item than its receipts claim, so it takes no deposit of it";
 
 // === Constants ===
 
@@ -441,6 +444,11 @@ public(package) fun plan_deposit(
 }
 
 /// Mint the receipt for `quantity` base units the caller just locked in the vault.
+///
+/// Aborts unless the vault covered the receipts already out for the item before
+/// this deposit. A short vault, one the owner reclaimed and emptied or the game
+/// admin drained, would otherwise pay those holders with the new items. Burning
+/// receipts until the stock covers them opens it to that item again.
 public(package) fun mint_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -450,6 +458,12 @@ public(package) fun mint_receipt(
     decimals: u8,
     ctx: &mut TxContext,
 ): Balance {
+    let unit = vault::unit_for_decimals(decimals) as u128;
+    let outstanding = vault::total_supply(collection, vault::asset_id(&key)) as u128;
+    assert!(
+        stock_of(config, entity, key) >= outstanding * unit + (quantity as u128),
+        EShortOfItem,
+    );
     let receipt = vault::mint(config, collection, key, quantity, decimals, ctx);
     event::emit(ReceiptMintedEvent {
         entity_id: entity.id(),

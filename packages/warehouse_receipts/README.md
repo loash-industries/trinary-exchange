@@ -24,6 +24,7 @@ works underneath, what limits it, and who is allowed to do what.
 - [Who has which permissions](#who-has-which-permissions)
 - [Limits to design around](#limits-to-design-around)
 - [Vaults made by version 1](#vaults-made-by-version-1)
+- [Retiring old versions](#retiring-old-versions)
 - [Errors](#errors)
 - [Events](#events)
 
@@ -41,8 +42,8 @@ works underneath, what limits it, and who is allowed to do what.
    apart from what the [game server](#what-no-vault-can-prevent) can do.
 5. **The operator can take the structure back at any time, without notice**, even
    with receipts outstanding, and then remove the items. The exception is a vault
-   whose operator has permanently given that up. Check `vault::reclaim_renounced`
-   before you treat a receipt as safe.
+   whose operator has permanently given that up, and every vault version 1 made.
+   Check `vault::reclaim_renounced` before you treat a receipt as safe.
 
 ## Who is involved
 
@@ -122,7 +123,9 @@ flowchart TD
     G -- no --> X6[Refused: lower the amount]
     G -- yes --> F{Ship docked at the vault?}
     F -- no --> X5[Refused: dock first]
-    F -- yes --> I[Items locked, one receipt minted]
+    F -- yes --> K{Vault holds enough of this item for the receipts already out?}
+    K -- no --> X8[Refused: the vault is short of it]
+    K -- yes --> I[Items locked, one receipt minted]
 ```
 
 **Under the hood.** `port::check_in` runs these steps in one transaction:
@@ -132,8 +135,9 @@ flowchart TD
 2. It deposits them through the vault's `wr_deposit` action. That action, and the
    structure's access rule for incoming cargo, both require a `Mint` marker that
    only this package can supply.
-3. It mints one receipt of `quantity / unit` units and emits one
-   `ReceiptMintedEvent`, for the total.
+3. It checks that, before this deposit, the vault held enough of the item for
+   the receipts already out. Then it mints one receipt of `quantity / unit`
+   units and emits one `ReceiptMintedEvent`, for the total.
 
 **Where the items go.** The primary Inventory (the one named when the vault was
 created) is filled first, then the others in the order they were installed. Cargo
@@ -257,10 +261,9 @@ flowchart TD
 | View | Answers |
 |---|---|
 | `vault::is_reclaimed(config)` | Has the owner taken the structure back? |
-| `vault::reclaim_renounced(config)` | Has the operator permanently given that up? |
+| `vault::reclaim_renounced(config)` | Has the operator permanently given that up? True for every vault version 1 made |
 | `receipt::is_solvent(config, collection, entity, variant)` | Do the vault's Inventories cover every receipt for this item? Aborts on a reclaimed vault |
 | `receipt::enabled_inventories(config, entity)` | Which Inventories can receipts redeem from? Aborts on a reclaimed vault |
-| `vault::owed_assets(config)` | On a reclaimed vault: which items had receipts outstanding? |
 | `vault::home_entity_id(config)` | Which structure is this, reclaimed or not? |
 
 These describe the present. On a vault that has not renounced, the operator can
@@ -345,14 +348,10 @@ are outstanding. The owner might want it to change modules, or for good.
 flowchart TD
     A[Operator calls reclaim] --> B{This vault's OperatorCap?}
     B -- no --> X1[Refused]
-    B -- yes --> C{Reclaim renounced?}
+    B -- yes --> C{Reclaim renounced, or a version 1 vault?}
     C -- yes --> X2[Refused, always]
-    C -- no --> D{Every item in stock listed, once each?}
-    D -- no --> X3[Refused: complete the list]
-    D -- yes --> E[Owner cap sent to new_owner, OperatorCap deleted]
-    E --> F{Receipts outstanding?}
-    F -- no --> G[Nothing owed]
-    F -- yes --> H[Items recorded as owed: must be covered to resume]
+    C -- no --> E[Owner cap sent to new_owner, OperatorCap deleted]
+    E --> F[Receipts redeem nothing until a resume]
 ```
 
 **For the owner:**
@@ -365,7 +364,10 @@ flowchart TD
 
 **For holders:** receipts cannot be redeemed, though they can still be sent and
 traded. If the owner resumes with the items in place, every receipt works again.
-If not, the receipts have nothing behind them.
+If they took some and resume anyway, receipts for those items are short: they
+share what is left, first come, first served, and the vault takes no deposit of
+those items until the claims are covered again. If the owner never resumes, the
+receipts have nothing behind them.
 
 ### Resume a reclaimed vault
 
@@ -379,16 +381,15 @@ flowchart TD
     B -- no --> X1[Refused]
     B -- yes --> C{Access settings and owner actions clean, as for a new vault?}
     C -- no --> X2[Refused: clear them]
-    C -- yes --> D{record_unit called for each item still owed?}
-    D -- no --> X3[Refused: anyone can call record_unit]
-    D -- yes --> E{Inventories cover all receipts still outstanding for owed items?}
-    E -- no --> X4[Refused: return the items, or buy and burn receipts]
-    E -- yes --> F[Vault open, every installed Inventory backs it, new OperatorCap]
+    C -- yes --> F[Vault open, every installed Inventory backs it, new OperatorCap]
 ```
 
-Unlike a new vault, the Inventories need not be empty. Items beyond what is owed
-stay in the vault as surplus. An owner who has taken the items cannot get round the
-debt with a fresh vault, because a structure never gets a second one.
+Unlike a new vault, the Inventories need not be empty, and nothing checks that
+the items are still there. Whatever they hold backs the receipts again; items with
+no receipt stay in the vault as surplus. An item the vault is short of takes no
+deposits until burned receipts bring its claims down to the stock, so new
+depositors never pay the old holders. A structure never gets a second vault, so
+an owner cannot leave short receipts behind and start afresh.
 
 ### Give up reclaiming for good
 
@@ -423,13 +424,14 @@ the same transaction, as the
 | Switch power on | ✅ | ✅ | ✅ | ✅ | |
 | Switch the grid off | ❌ | ❌ | ✅ | ✅ | |
 | Switch a generator, fuel bay or module off | ❌ | ❌ | ✅ | ❌ | |
-| Enable a new Inventory, `open_docking`, `record_unit` | ✅ | ✅ | ✅ | ✅ | |
+| Enable a new Inventory, `open_docking` | ✅ | ✅ | ✅ | ✅ | |
 | Install or uninstall an Inventory | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Close or open deposits | ❌ | ❌ | ❌ | ✅ | |
 | Choose the power crew, set the fee payout address | ❌ | ❌ | ❌ | ✅ | |
 | Reclaim | ❌ | ❌ | ❌ | ✅ unless renounced | |
 | Renounce reclaiming | ❌ | ❌ | ❌ | ✅ | |
 | Resume a reclaimed vault | Structure owner only | | | | |
+| Retire old package versions (`retire_older_versions`) | ✅ | ✅ | ✅ | ✅ | |
 | Move cargo between the vault and the game world | ❌ | ❌ | ❌ | ❌ | Only by [issuing a new owner cap](#what-no-vault-can-prevent) |
 
 A person can have several roles: an operator who also holds receipts redeems them
@@ -493,8 +495,9 @@ These apply to every vault, renounced ones included.
 | Package upgrader | Publish new code under the same types | Anything this document says could change |
 
 When a vault is short of an item, every receipt for it is still an equal claim, so
-**redemption is first come, first served**. New deposits of that item would pay out
-old receipts too. Check `is_solvent` before depositing.
+**redemption is first come, first served**. The vault takes no deposits of that
+item until burned receipts bring its claims down to the stock, so new depositors
+never pay old holders. `is_solvent` tells.
 
 ## Limits to design around
 
@@ -516,13 +519,9 @@ old receipts too. Check `is_solvent` before depositing.
 - These calls borrow the vault's owner cap, and a transaction can borrow it only
   once per vault: everything in `upkeep`, plus `add_inventory`, `open_docking`,
   `close_deposits`, `open_deposits` and `reclaim`. Use separate transactions.
-  Deposits, redemptions, `record_unit` and `renounce_reclaim` do not borrow it.
+  Deposits, redemptions and `renounce_reclaim` do not borrow it.
 - That cap is a `Receiving` argument whose version changes with every use. Read it
   fresh, and retry if another transaction got there first.
-- `reclaim` must list every item type in stock in one transaction. Its practical
-  maximum has not been measured; hundreds of types may exceed Sui's limits.
-- A receipt whose stock the game server already removed is recorded as owed only if
-  `reclaim`'s list names it. Include any item with supply, not just those in stock.
 - The fee payout address cannot be changed between a reclaim and the resume.
 - Show the vault's trust level next to a receipt or its price: reclaimed, short,
   operator-dependent or renounced.
@@ -536,13 +535,48 @@ receipts. They differ in these ways:
 |---|---|
 | Players cannot dock; the structure refuses them | Anyone calls `custody::open_docking`, once |
 | Only its first Inventory backs the receipts | Anyone calls `custody::add_inventory` for each other one |
-| Its operator had no way to take the structure back | **The operator gains `reclaim`**, even over receipts issued earlier, unless they renounce it |
+| Its operator had no way to take the structure back | Nothing: they still have none. It counts as renounced, so `reclaim` and `renounce_reclaim` refuse it |
+
+Its receipts were sold when the structure could not leave the vault, and the
+upgrade keeps it that way. Only a vault created by version 2 or later can be
+reclaimed (`vault::created_by` tells which version created it).
 
 The version 1 functions stay callable after an upgrade, as Sui keeps old package
-versions. A vault created through the old version needs the same two calls.
+versions. A vault created through the old version needs the same two calls, and
+can never be reclaimed either.
 
-An app still calling version 1 to deposit or redeem uses the primary Inventory only.
+An app still calling version 1 to deposit or redeem uses the primary Inventory only,
+and its deposits skip the check that the vault is not short of the item.
 It cannot deposit once that is full, nor redeem what is kept in the others.
+
+## Retiring old versions
+
+Sui keeps every published version of a package callable. To stop an old version
+from being used, each function added since version 1 takes the shared
+`VaultRegistry` and aborts with `vault::EVersionRetired` once the registry's
+`min_version` is above the version it was published in. These are `create_vault`
+(which took the registry already), everything in `custody` and
+`upkeep::enabled_inventory_on`.
+
+`vault::retire_older_versions(registry)` raises `min_version` to the version of
+the package it is called through. Anyone may call it, as it only moves to code
+the package upgrader has already published, and it never lowers it. So an
+upgrade can force itself: for example, version 3 adds a notice period to
+`reclaim`; once anyone calls `retire_older_versions` through version 3, version
+2's `reclaim` without notice aborts. Until then both work, so call it in the
+transaction right after the upgrade. A version that wants a transition period
+instead makes `retire_older_versions` do nothing, and retires in a later one.
+
+**What stays callable.** Functions version 1 already had cannot take a new
+argument, since an upgrade cannot change their signatures: depositing,
+redeeming, `port` and the `upkeep` calls version 1 had (`power_on`,
+`generator_on`, `fuel_bay_on`, `inventory_on`, `set_power_grid`,
+`follow_manifest_for_power`). Their code in every version stays callable, so a
+retired version still mints and redeems. A fix in one of them is optional for
+callers, and a later version cannot remove what they allow.
+
+**For app builders:** call these functions through the latest package id, and
+pass the shared `VaultRegistry`, the one `create_vault` takes.
 
 ## Errors
 
@@ -558,8 +592,10 @@ The error a user is most likely to meet, and what to do about it.
 | `receipt::EMinimumAmount` | A mass amount under 0.01 kg, or one that would leave less than that | Join receipts, or change the amount |
 | `receipt::ENoSingleStack` | `redeem_receipt` found no Inventory that can pay it all | `port::check_out`, or split |
 | `receipt::ECannotCombine` | Small stacks have to be combined, but deposits are closed or there is no room | Change the amount |
+| `receipt::EShortOfItem` | The vault holds less of this item than its receipts claim, so it takes no deposit of it | Deposit at another vault. It reopens once enough receipts for the item are burned |
 | `vault::EWrongCollection` | The receipt is from another vault | Redeem at its own vault |
 | `vault::EWrongVariant` | The `Variant` passed is not this receipt's item | Pass the matching record |
+| `vault::EVersionRetired` | The app called a retired version of this package | Call it through the latest package id |
 | `core::entity::ENotDocked`, `EWrongSource` | The ship is not docked at the vault | Dock |
 | `core::access::EOwnerOnly` | The structure's rules refuse this caller | On docking at a version 1 vault, `open_docking` |
 | `inventory::EOverCapacity` | The ship is full | Make room, or a smaller amount |
@@ -575,11 +611,7 @@ For operators and owners:
 | `vault::EWrongOperator` | The `OperatorCap` is for another vault |
 | `receipt::EInventoryNotEmpty` | Empty every Inventory before creating the vault |
 | `receipt::EPolicyNotClean`, `EOwnerActionsExist` | Clear the access settings or owner actions first |
-| `custody::EReclaimRenounced` | Reclaiming was given up for good |
-| `custody::EStockNotListed` | `asset_ids` misses an item in stock |
-| `sui::vec_set::EKeyAlreadyExists` | `asset_ids` repeats an item |
-| `vault::EUnitNotRecorded` | Call `custody::record_unit` for each owed item |
-| `custody::EClaimsNotCovered` | The structure holds less than the outstanding receipts claim |
+| `custody::EReclaimRenounced` | Reclaiming was given up for good, or version 1 created the vault |
 
 ## Events
 
@@ -591,10 +623,10 @@ For operators and owners:
 | `receipt::ReceiptRedeemedEvent` | A redemption |
 | `custody::DepositsOpenChangedEvent` | Deposits closed or opened |
 | `custody::DockingOpenedEvent` | `open_docking` ran on the vault |
-| `custody::UnitRecordedEvent` | An item's receipt unit was recorded for the first time |
-| `custody::VaultReclaimedEvent` | The structure left the vault. Lists the items owed |
+| `custody::VaultReclaimedEvent` | The structure left the vault |
 | `custody::VaultResumedEvent` | It came back, with a new `OperatorCap` |
-| `custody::ReclaimRenouncedEvent` | Reclaiming was given up for good |
+| `custody::ReclaimRenouncedEvent` | Reclaiming was given up for good. None comes for a version 1 vault: check `reclaim_renounced` |
+| `vault::VersionsRetiredEvent` | Package versions below `min_version` stopped working |
 
 In the mint and redeem events, `quantity` is in the world's base units and `amount`
 in receipt units. `receipt_decimals` applies to `amount`. Transfers, splits, joins
@@ -611,7 +643,7 @@ Inventories (combined stacks) show up as a withdrawal and a deposit there too.
 
 | Module | Contains |
 |---|---|
-| [`vault`](sources/vault.move) | The vault's record, units, minting and burning, trust views |
+| [`vault`](sources/vault.move) | The vault's record, units, minting and burning, trust views, versions |
 | [`receipt`](sources/receipt.move) | Creating a vault, depositing, redeeming, solvency |
 | [`allocation`](sources/allocation.move) | The arithmetic of dividing an amount over Inventories |
 | [`custody`](sources/custody.move) | Inventories, deposits, reclaim, resume, renounce |

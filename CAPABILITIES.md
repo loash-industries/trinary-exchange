@@ -172,8 +172,10 @@ parks the world entity's owner `AccessCap` on the config, so in Cycle 8 the
 with `custody::reclaim` at any time and without notice, whatever receipts are
 outstanding, and then remove the items: a receipt is only as good as the vault's
 operator, unless they have called `custody::renounce_reclaim`, which blocks
-`reclaim` on that vault for good (`vault::reclaim_renounced`). `custody::resume_vault` refuses unless the entity covers the receipts
-left out again. `reclaim` deletes the `OperatorCap` and `resume_vault` mints a
+`reclaim` on that vault for good (`vault::reclaim_renounced`). A vault created by
+warehouse_receipts version 1 counts as renounced: its receipts were sold before
+`reclaim` existed. `custody::resume_vault` does not check the items, but a
+vault short of an item takes no deposits of it. `reclaim` deletes the `OperatorCap` and `resume_vault` mints a
 new one to whoever holds the entity's `AccessCap` then. In between nobody can
 re-point the address. The address is always one
 the hub's *current* operator chose — themselves or anyone they name — not

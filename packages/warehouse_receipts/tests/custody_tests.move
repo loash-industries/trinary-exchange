@@ -9,8 +9,8 @@ use core::{
     action,
     admin_service,
     docking,
-    entity::Entity,
-    test_helpers::take_acl
+    entity::{Self, Entity},
+    test_helpers::{claim, take_acl, take_registry}
 };
 use inventory::inventory as inv;
 use multicoin::multicoin::{Self, Balance, Collection};
@@ -52,9 +52,9 @@ const INV: u64 = 0x51;
 const INV2: u64 = 0x52;
 const DRAW: u64 = 1_000_000_000;
 const CAPACITY: u64 = 1_000_000;
-const LENS_ASSET: u64 = (7 << 32) | 55;
 const ORE_ASSET: u64 = (3 << 32) | 77;
 const KG: u64 = 1_000_000_000;
+const CHARACTER: u64 = 0x1C;
 const GRAM: u64 = 1_000_000;
 
 // === Helpers ===
@@ -164,7 +164,9 @@ fun add_inv2(scenario: &mut ts::Scenario, hub_id: ID) {
     let mut config = ts::take_shared<VaultConfig>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::add_inventory(&mut config, &mut hub, ticket, INV2, scenario.ctx());
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    custody::add_inventory(&registry, &mut config, &mut hub, ticket, INV2, scenario.ctx());
+    ts::return_shared(registry);
     ts::return_shared(hub);
     ts::return_shared(config);
 }
@@ -205,33 +207,27 @@ fun set_deposits(scenario: &mut ts::Scenario, hub_id: ID, open: bool) {
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let operator = ts::take_from_sender<OperatorCap>(scenario);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    if (open) custody::open_deposits(&mut config, &operator, &mut hub, ticket, scenario.ctx())
-    else custody::close_deposits(&mut config, &operator, &mut hub, ticket, scenario.ctx());
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let ctx = scenario.ctx();
+    if (open) custody::open_deposits(&registry, &mut config, &operator, &mut hub, ticket, ctx)
+    else custody::close_deposits(&registry, &mut config, &operator, &mut hub, ticket, ctx);
+    ts::return_shared(registry);
     ts::return_to_sender(scenario, operator);
     ts::return_shared(hub);
     ts::return_shared(config);
 }
 
 /// OPERATOR takes the hub's cap back to their wallet.
-fun reclaim(scenario: &mut ts::Scenario, hub_id: ID, asset_ids: vector<u64>) {
+fun reclaim(scenario: &mut ts::Scenario, hub_id: ID) {
     ts::next_tx(scenario, OPERATOR);
     let mut config = ts::take_shared<VaultConfig>(scenario);
-    let collection = ts::take_shared<Collection>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let operator = ts::take_from_sender<OperatorCap>(scenario);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::reclaim(
-        &mut config,
-        operator,
-        &collection,
-        &mut hub,
-        ticket,
-        asset_ids,
-        OPERATOR,
-        scenario.ctx(),
-    );
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    custody::reclaim(&registry, &mut config, operator, &mut hub, ticket, OPERATOR, scenario.ctx());
+    ts::return_shared(registry);
     ts::return_shared(hub);
-    ts::return_shared(collection);
     ts::return_shared(config);
 }
 
@@ -240,8 +236,10 @@ fun renounce(scenario: &mut ts::Scenario, sender: address) {
     ts::next_tx(scenario, sender);
     let mut config = ts::take_shared<VaultConfig>(scenario);
     let operator = ts::take_from_sender<OperatorCap>(scenario);
-    custody::renounce_reclaim(&mut config, &operator);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    custody::renounce_reclaim(&registry, &mut config, &operator);
     assert!(config.reclaim_renounced());
+    ts::return_shared(registry);
     ts::return_to_sender(scenario, operator);
     ts::return_shared(config);
 }
@@ -250,30 +248,20 @@ fun renounce(scenario: &mut ts::Scenario, sender: address) {
 fun resume(scenario: &mut ts::Scenario, hub_id: ID) {
     ts::next_tx(scenario, OPERATOR);
     let mut config = ts::take_shared<VaultConfig>(scenario);
-    let collection = ts::take_shared<Collection>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let cap = ts::take_from_sender<AccessCap>(scenario);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
     let operator = custody::resume_vault_with_held_cap(
+        &registry,
         &mut config,
-        &collection,
         &mut hub,
         cap,
         INV,
         scenario.ctx(),
     );
+    ts::return_shared(registry);
     transfer::public_transfer(operator, OPERATOR);
     ts::return_shared(hub);
-    ts::return_shared(collection);
-    ts::return_shared(config);
-}
-
-/// Anyone records the receipt unit of LENS or ORE.
-fun record_unit(scenario: &mut ts::Scenario, key: VariantKey) {
-    ts::next_tx(scenario, STRANGER);
-    let mut config = ts::take_shared<VaultConfig>(scenario);
-    let item_variant = take_variant(scenario, key);
-    custody::record_unit(&mut config, &item_variant);
-    ts::return_immutable(item_variant);
     ts::return_shared(config);
 }
 
@@ -317,6 +305,123 @@ fun burn_receipt(scenario: &mut ts::Scenario) {
     let balance = ts::take_from_sender<Balance>(scenario);
     multicoin::burn(&mut collection, balance, scenario.ctx());
     ts::return_shared(collection);
+}
+
+/// STRANGER switches on Inventory `inventory_id`, which backs the vault.
+fun enabled_on(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::enabled_inventory_on(
+        &registry,
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_desired_state"),
+        inventory_id,
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// STRANGER opens the vault to docking.
+fun open_docking(scenario: &mut ts::Scenario, hub_id: ID) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    custody::open_docking(&registry, &mut config, &mut hub, ticket, scenario.ctx());
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// OPERATOR parks the hub cap in their wallet on a new Character, as the game
+/// does. STRANGER owns the Character, so each wallet holds one cap.
+fun park_hub_cap_on_character(scenario: &mut ts::Scenario): ID {
+    ts::next_tx(scenario, ADMIN);
+    let mut registry = take_registry(scenario);
+    let acl = take_acl(scenario);
+    let mut character = claim(&mut registry, &acl, CHARACTER, scenario.ctx());
+    let character_id = character.id();
+    let mut req = character.mint_access(STRANGER, false, scenario.ctx());
+    admin_service::verify_admin(&mut req, &acl, scenario.ctx());
+    character.complete_request(req);
+    entity::share(character);
+    ts::return_shared(acl);
+    ts::return_shared(registry);
+
+    ts::next_tx(scenario, OPERATOR);
+    let hub_cap = ts::take_from_sender<AccessCap>(scenario);
+    hub_cap.transfer_access(character_id.to_address());
+    character_id
+}
+
+/// STRANGER borrows the hub cap from the Character and resumes the vault with it.
+fun resume_from_character(scenario: &mut ts::Scenario, hub_id: ID, character_id: ID) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let mut character = ts::take_shared_by_id<Entity>(scenario, character_id);
+    let character_cap = ts::take_from_sender<AccessCap>(scenario);
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&character_id);
+    let (hub_cap, borrowed) = character.borrow_access(&character_cap, ticket);
+    let operator = custody::resume_vault(
+        &registry,
+        &mut config,
+        &mut hub,
+        hub_cap,
+        borrowed,
+        INV,
+        scenario.ctx(),
+    );
+    transfer::public_transfer(operator, STRANGER);
+    ts::return_to_sender(scenario, character_cap);
+    ts::return_shared(character);
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// The vault's version record and whether it can be reclaimed.
+fun assert_created_by(scenario: &mut ts::Scenario, version: u64, renounced: bool) {
+    ts::next_tx(scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    assert!(config.created_by() == version);
+    assert!(config.reclaim_renounced() == renounced);
+    ts::return_shared(config);
+}
+
+fun assert_min_version(scenario: &mut ts::Scenario, min_version: u64) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    assert!(registry.min_version() == min_version);
+    ts::return_shared(registry);
+}
+
+/// Anyone retires every version older than this one.
+fun retire_older_versions(scenario: &mut ts::Scenario) {
+    ts::next_tx(scenario, STRANGER);
+    let mut registry = ts::take_shared<VaultRegistry>(scenario);
+    registry.retire_older_versions();
+    ts::return_shared(registry);
+}
+
+/// Retire this version of the package, as an upgrade after it would.
+fun retire_this_version(scenario: &mut ts::Scenario) {
+    ts::next_tx(scenario, ADMIN);
+    let mut registry = ts::take_shared<VaultRegistry>(scenario);
+    vault::set_min_version_for_testing(&mut registry, vault::version() + 1);
+    ts::return_shared(registry);
 }
 
 fun as_version_1(scenario: &mut ts::Scenario, hub_id: ID) {
@@ -437,6 +542,17 @@ fun ore_in_both(scenario: &mut ts::Scenario, inv1: u64, inv2: u64): (ID, ID) {
 
 /// PLAYER turns `quantity` LENS into a receipt through `receipt`, as one `Item`.
 fun deposit_one_item(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, quantity: u64) {
+    deposit_one_item_of(scenario, hub_id, ship_id, lens_key(), quantity);
+}
+
+/// PLAYER turns `quantity` of `key` into a receipt through `receipt`, as one `Item`.
+fun deposit_one_item_of(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    key: VariantKey,
+    quantity: u64,
+) {
     ts::next_tx(scenario, PLAYER);
     let config = ts::take_shared<VaultConfig>(scenario);
     let mut collection = ts::take_shared<Collection>(scenario);
@@ -448,7 +564,7 @@ fun deposit_one_item(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, quant
         &mut ship,
         &cap,
         INV,
-        lens_key(),
+        key,
         quantity,
         &clock,
         scenario.ctx(),
@@ -564,7 +680,9 @@ fun anyone_can_add_a_later_inventory() {
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let clock = clock::create_for_testing(scenario.ctx());
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    let registry = ts::take_shared<VaultRegistry>(&scenario);
     upkeep::enabled_inventory_on(
+        &registry,
         &mut config,
         &mut hub,
         ticket,
@@ -573,6 +691,7 @@ fun anyone_can_add_a_later_inventory() {
         &clock,
         scenario.ctx(),
     );
+    ts::return_shared(registry);
     clock.destroy_for_testing();
     ts::return_shared(hub);
     ts::return_shared(config);
@@ -810,8 +929,8 @@ fun nobody_can_dock_at_a_version_1_vault() {
     abort
 }
 
-/// A vault from version 1 keeps working, and gets docking, more Inventories and
-/// reclaim without being created again.
+/// A vault from version 1 keeps working, and gets docking and more Inventories
+/// without being created again.
 #[test]
 fun version_1_vault_gets_every_new_feature() {
     let mut scenario = ts::begin(ADMIN);
@@ -824,7 +943,9 @@ fun version_1_vault_gets_every_new_feature() {
     let mut config = ts::take_shared<VaultConfig>(&scenario);
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::open_docking(&mut config, &mut hub, ticket, scenario.ctx());
+    let registry = ts::take_shared<VaultRegistry>(&scenario);
+    custody::open_docking(&registry, &mut config, &mut hub, ticket, scenario.ctx());
+    ts::return_shared(registry);
     assert!(event::events_by_type<custody::DockingOpenedEvent>().length() == 1);
     ts::return_shared(hub);
     ts::return_shared(config);
@@ -836,13 +957,33 @@ fun version_1_vault_gets_every_new_feature() {
     check_in(&mut scenario, hub_id, ship_id, 5);
     shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 5);
     check_out(&mut scenario, hub_id, ship_id, 5);
-    reclaim(&mut scenario, hub_id, vector[]);
-
-    ts::next_tx(&mut scenario, OPERATOR);
-    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
-    assert!(hub.policy().rules().is_empty() && hub.owner_action_names().is_empty());
-    ts::return_shared(hub);
     scenario.end();
+}
+
+/// But not reclaim: its receipts were sold before reclaim existed.
+#[test, expected_failure(abort_code = custody::EReclaimRenounced)]
+fun version_1_vault_cannot_be_reclaimed() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    as_version_1(&mut scenario, hub_id);
+    ts::next_tx(&mut scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    assert!(config.created_by() == 1 && config.reclaim_renounced());
+    ts::return_shared(config);
+    reclaim(&mut scenario, hub_id);
+    abort
+}
+
+/// So there is nothing to renounce.
+#[test, expected_failure(abort_code = custody::EReclaimRenounced)]
+fun version_1_vault_has_nothing_to_renounce() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    as_version_1(&mut scenario, hub_id);
+    renounce(&mut scenario, OPERATOR);
+    abort
 }
 
 // === Closing deposits ===
@@ -900,20 +1041,11 @@ fun custody_changes_emit_events() {
     set_deposits(&mut scenario, hub_id, true);
     assert_deposits_open_event(hub_id, true);
 
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
+    reclaim(&mut scenario, hub_id);
     let reclaimed = event::events_by_type<custody::VaultReclaimedEvent>();
     assert!(reclaimed.length() == 1);
-    let (entity_id, owed, new_owner) = custody::reclaimed_fields(&reclaimed[0]);
-    assert!(entity_id == hub_id && owed == vector[LENS_ASSET] && new_owner == OPERATOR);
-
-    // Recorded while reclaimed, under the entity the vault belongs to, and once.
-    record_unit(&mut scenario, lens_key());
-    let recorded = event::events_by_type<custody::UnitRecordedEvent>();
-    assert!(recorded.length() == 1);
-    let (entity_id, asset_id, unit) = custody::unit_recorded_fields(&recorded[0]);
-    assert!(entity_id == hub_id && asset_id == LENS_ASSET && unit == 1);
-    record_unit(&mut scenario, lens_key());
-    assert!(event::events_by_type<custody::UnitRecordedEvent>().is_empty());
+    let (entity_id, new_owner) = custody::reclaimed_fields(&reclaimed[0]);
+    assert!(entity_id == hub_id && new_owner == OPERATOR);
 
     resume(&mut scenario, hub_id);
     let resumed = event::events_by_type<custody::VaultResumedEvent>();
@@ -977,7 +1109,7 @@ fun reclaim_add_a_module_and_resume() {
     ts::return_shared(config);
     let old_operator = ts::most_recent_id_for_sender<OperatorCap>(&scenario).destroy_some();
 
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     ts::next_tx(&mut scenario, OPERATOR);
     let config = ts::take_shared<VaultConfig>(&scenario);
     let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
@@ -1008,66 +1140,29 @@ fun reclaim_add_a_module_and_resume() {
     scenario.end();
 }
 
-/// The owner cannot leave without the claims being written down.
-#[test, expected_failure(abort_code = custody::EStockNotListed)]
-fun reclaim_refuses_unlisted_stock() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    reclaim(&mut scenario, hub_id, vector[]);
-    abort
-}
-
-/// Nor does listing an unowed item twice to make up the number.
-#[test, expected_failure(abort_code = sui::vec_set::EKeyAlreadyExists)]
-fun reclaim_refuses_a_repeated_asset() {
+/// The owner names nothing to leave: here receipts are out for two items, one
+/// of them spread over two Inventories.
+#[test]
+fun reclaim_takes_no_list_of_stock() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     stock_ship_ore(&mut scenario, ship_id, 2 * KG);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    burn_receipt(&mut scenario);
-    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET, LENS_ASSET]);
-    abort
-}
-
-/// Stock owed in a second Inventory counts as much as in the primary one.
-#[test, expected_failure(abort_code = custody::EStockNotListed)]
-fun reclaim_checks_every_inventory() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     install_inv2(&mut scenario, hub_id);
     add_inv2(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 10);
-    reclaim(&mut scenario, hub_id, vector[]);
-    abort
-}
-
-/// Items whose receipts were burned without redeeming are not owed to anyone.
-#[test]
-fun burned_receipts_are_not_owed() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    burn_receipt(&mut scenario);
     check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
-    burn_receipt(&mut scenario);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET, ORE_ASSET]);
+    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 4);
+    reclaim(&mut scenario, hub_id);
 
     ts::next_tx(&mut scenario, OPERATOR);
     let config = ts::take_shared<VaultConfig>(&scenario);
-    assert!(config.is_reclaimed() && config.owed_assets().is_empty());
-    ts::return_shared(config);
     let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(config.is_reclaimed());
+    assert!(hub.access_cap_id() == ts::most_recent_id_for_sender<AccessCap>(&scenario));
     assert!(inv::balance_of(&hub, INV, ore_key()) == KG);
-    assert!(ts::has_most_recent_for_sender<AccessCap>(&scenario));
     ts::return_shared(hub);
+    ts::return_shared(config);
     scenario.end();
 }
 
@@ -1079,7 +1174,7 @@ fun reclaimed_vault_cannot_mint() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
 
     ts::next_tx(&mut scenario, OPERATOR);
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
@@ -1109,7 +1204,7 @@ fun reclaimed_entity_cannot_get_a_second_vault() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, _) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     create_vault(&mut scenario, hub_id);
     abort
 }
@@ -1123,7 +1218,6 @@ fun reclaim_refuses_another_vaults_operator() {
     let other_id = build_creation(&mut scenario, 8, STRANGER);
     ts::next_tx(&mut scenario, STRANGER);
     let mut config = ts::take_shared<VaultConfig>(&scenario);
-    let collection = ts::take_shared<Collection>(&scenario);
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let mut registry = ts::take_shared<VaultRegistry>(&scenario);
     let mut other = ts::take_shared_by_id<Entity>(&scenario, other_id);
@@ -1136,29 +1230,20 @@ fun reclaim_refuses_another_vaults_operator() {
         scenario.ctx(),
     );
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::reclaim(
-        &mut config,
-        operator,
-        &collection,
-        &mut hub,
-        ticket,
-        vector[],
-        STRANGER,
-        scenario.ctx(),
-    );
+    custody::reclaim(&registry, &mut config, operator, &mut hub, ticket, STRANGER, scenario.ctx());
     abort
 }
 
 // === Renouncing reclaim ===
 
-/// Renounced, the cap stays put even with nothing owed.
+/// Renounced, the cap stays put even with no receipt out.
 #[test, expected_failure(abort_code = custody::EReclaimRenounced)]
 fun renounced_vault_cannot_be_reclaimed() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, _) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     renounce(&mut scenario, OPERATOR);
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     abort
 }
 
@@ -1169,7 +1254,7 @@ fun new_operator_cannot_reclaim_a_renounced_vault() {
     let (hub_id, _) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     // The hub was reclaimed and resumed before: that OperatorCap renounces too.
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     resume(&mut scenario, hub_id);
     renounce(&mut scenario, OPERATOR);
     ts::next_tx(&mut scenario, OPERATOR);
@@ -1178,31 +1263,21 @@ fun new_operator_cannot_reclaim_a_renounced_vault() {
 
     ts::next_tx(&mut scenario, STRANGER);
     let mut config = ts::take_shared<VaultConfig>(&scenario);
-    let collection = ts::take_shared<Collection>(&scenario);
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let operator = ts::take_from_sender<OperatorCap>(&scenario);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
-    custody::reclaim(
-        &mut config,
-        operator,
-        &collection,
-        &mut hub,
-        ticket,
-        vector[],
-        STRANGER,
-        scenario.ctx(),
-    );
+    let registry = ts::take_shared<VaultRegistry>(&scenario);
+    custody::reclaim(&registry, &mut config, operator, &mut hub, ticket, STRANGER, scenario.ctx());
     abort
 }
 
 /// Everything but reclaim goes on: an operator can renounce on a vault already
-/// in use (here from version 1), add Inventories, and close and reopen deposits.
+/// in use, add Inventories, and close and reopen deposits.
 #[test]
 fun renounced_vault_keeps_working() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
-    as_version_1(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
     renounce(&mut scenario, OPERATOR);
 
@@ -1236,7 +1311,7 @@ fun renounce_refuses_another_vaults_operator() {
         INV,
         scenario.ctx(),
     );
-    custody::renounce_reclaim(&mut config, &operator);
+    custody::renounce_reclaim(&registry, &mut config, &operator);
     abort
 }
 
@@ -1248,7 +1323,7 @@ fun resume_refuses_a_loosened_policy() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, _) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     ts::next_tx(&mut scenario, OPERATOR);
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let cap = ts::take_from_sender<AccessCap>(&scenario);
@@ -1272,7 +1347,7 @@ fun resume_refuses_another_entity() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, _) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
-    reclaim(&mut scenario, hub_id, vector[]);
+    reclaim(&mut scenario, hub_id);
     let other_id = build_creation(&mut scenario, 8, OPERATOR);
     resume(&mut scenario, other_id);
     abort
@@ -1288,15 +1363,8 @@ fun resume_with_the_stock_in_place_honours_old_receipts() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
-
-    ts::next_tx(&mut scenario, OPERATOR);
-    let config = ts::take_shared<VaultConfig>(&scenario);
-    assert!(config.owed_assets() == vector[LENS_ASSET]);
-    ts::return_shared(config);
-
+    reclaim(&mut scenario, hub_id);
     install_inv2(&mut scenario, hub_id);
-    record_unit(&mut scenario, lens_key());
     resume(&mut scenario, hub_id);
     check_out(&mut scenario, hub_id, ship_id, 4);
     assert_lens(&mut scenario, hub_id, 6, 0);
@@ -1314,40 +1382,57 @@ fun reclaimed_vault_does_not_redeem() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
+    reclaim(&mut scenario, hub_id);
     check_out(&mut scenario, hub_id, ship_id, 10);
     abort
 }
 
-/// 2 kg claimed, 0.5 kg taken by the owner. What is left, 1.5 * 10^9 base units,
-/// is far more than the 20_000 receipt units outstanding: the check must
-/// compare base units.
-fun reclaim_and_take_ore(scenario: &mut ts::Scenario): (ID, ID) {
+/// The owner takes 0.5 kg of the 2 kg the receipts claim and resumes: the vault
+/// does not look. The 1.5 kg left is 1.5 * 10^9 base units, far more than the
+/// 20_000 receipt units out, so the deposit check must compare base units.
+fun reclaim_take_ore_and_resume(scenario: &mut ts::Scenario): (ID, ID) {
     let (hub_id, ship_id) = world(scenario);
     stock_ship_ore(scenario, ship_id, 2 * KG);
     create_vault(scenario, hub_id);
     check_in_asset(scenario, hub_id, ship_id, ORE_ASSET, 2 * KG);
-    reclaim(scenario, hub_id, vector[ORE_ASSET]);
+    reclaim(scenario, hub_id);
     take_ore_from_hub(scenario, hub_id, ship_id, KG / 2);
-    record_unit(scenario, ore_key());
+    resume(scenario, hub_id);
     (hub_id, ship_id)
 }
 
-/// New depositors would otherwise pay the old holders.
-#[test, expected_failure(abort_code = custody::EClaimsNotCovered)]
-fun resume_refuses_while_old_receipts_are_not_covered() {
+/// New depositors of ORE would pay the old holders, so ORE is refused.
+#[test, expected_failure(abort_code = receipt::EShortOfItem)]
+fun short_vault_takes_no_deposit_of_that_item() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, _) = reclaim_and_take_ore(&mut scenario);
-    resume(&mut scenario, hub_id);
+    let (hub_id, ship_id) = reclaim_take_ore_and_resume(&mut scenario);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
     abort
 }
 
-/// Receipts given up meanwhile are no longer a claim.
+/// What is left still pays holders, first come, first served, and other items
+/// still go in.
 #[test]
-fun resume_counts_only_receipts_still_outstanding() {
+fun short_vault_pays_what_it_holds_and_takes_other_items() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, _) = reclaim_and_take_ore(&mut scenario);
-    // PLAYER burns 0.5 kg of the 2 kg: 1.5 kg claimed, 1.5 kg held.
+    let (hub_id, ship_id) = reclaim_take_ore_and_resume(&mut scenario);
+    check_out(&mut scenario, hub_id, ship_id, 15_000);
+    assert_ship(&mut scenario, ship_id, ore_key(), 2 * KG);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    ts::next_tx(&mut scenario, PLAYER);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(inv::balance_of(&hub, INV, ore_key()) == 0);
+    assert!(inv::balance_of(&hub, INV, lens_key()) == 10);
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// Burning receipts until the stock covers them opens the vault to ORE again:
+/// here 0.5 kg of the 2 kg, leaving 1.5 kg claimed and 1.5 kg held.
+#[test]
+fun burning_the_shortfall_reopens_deposits() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = reclaim_take_ore_and_resume(&mut scenario);
     ts::next_tx(&mut scenario, PLAYER);
     let mut collection = ts::take_shared<Collection>(&scenario);
     let mut balance = ts::take_from_sender<Balance>(&scenario);
@@ -1355,17 +1440,468 @@ fun resume_counts_only_receipts_still_outstanding() {
     multicoin::burn(&mut collection, part, scenario.ctx());
     ts::return_to_sender(&scenario, balance);
     ts::return_shared(collection);
-    resume(&mut scenario, hub_id);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = vault::EUnitNotRecorded)]
-fun resume_refuses_an_unrecorded_unit() {
+// === Versions ===
+
+/// A later version can retire this one's reclaim, e.g. for one with notice.
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_cannot_reclaim() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    reclaim(&mut scenario, hub_id);
+    abort
+}
+
+/// Nor create vaults, which would miss what the later version records on them.
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_creates_no_vault() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    retire_this_version(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    abort
+}
+
+/// Every function new since version 1 is retired with it.
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_adds_no_inventory() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    add_inv2(&mut scenario, hub_id);
+    abort
+}
+
+/// Functions version 1 already had cannot take the registry, so they go on:
+/// receipts still mint and redeem.
+#[test]
+fun retired_version_still_mints_and_redeems() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
-    reclaim(&mut scenario, hub_id, vector[LENS_ASSET]);
+    retire_this_version(&mut scenario);
+    check_out(&mut scenario, hub_id, ship_id, 4);
+    check_in(&mut scenario, hub_id, ship_id, 5);
+    ts::next_tx(&mut scenario, PLAYER);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(inv::balance_of(&hub, INV, lens_key()) == 11);
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// Anyone may retire older versions; it moves only to the calling version, once.
+#[test]
+fun retire_older_versions_keeps_the_current_one() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut registry = ts::take_shared<VaultRegistry>(&scenario);
+    assert!(registry.min_version() == 1);
+    registry.retire_older_versions();
+    registry.retire_older_versions();
+    assert!(registry.min_version() == vault::version());
+    assert!(event::events_by_type<vault::VersionsRetiredEvent>().length() == 1);
+    ts::return_shared(registry);
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    reclaim(&mut scenario, hub_id);
+    scenario.end();
+}
+
+// === Versions: the record on each vault ===
+
+/// A new vault records the version that created it, and can be reclaimed.
+#[test]
+fun new_vault_records_its_version() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    assert_created_by(&mut scenario, vault::version(), false);
+    scenario.end();
+}
+
+/// The record stays through a reclaim and a resume, so the vault can be
+/// reclaimed again.
+#[test]
+fun resumed_vault_keeps_its_version() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    reclaim(&mut scenario, hub_id);
     resume(&mut scenario, hub_id);
+    assert_created_by(&mut scenario, vault::version(), false);
+    reclaim(&mut scenario, hub_id);
+    scenario.end();
+}
+
+/// Renouncing a new vault is what makes it renounced.
+#[test]
+fun renounced_new_vault_keeps_its_version() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    renounce(&mut scenario, OPERATOR);
+    assert_created_by(&mut scenario, vault::version(), true);
+    scenario.end();
+}
+
+/// A version 1 vault keeps its other features once older versions retire.
+#[test]
+fun version_1_vault_works_after_retiring() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    as_version_1(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    retire_older_versions(&mut scenario);
+    open_docking(&mut scenario, hub_id);
+    dock_new_ship(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, false);
+    set_deposits(&mut scenario, hub_id, true);
+    check_out(&mut scenario, hub_id, ship_id, 10);
+    assert_created_by(&mut scenario, 1, true);
+    scenario.end();
+}
+
+// === Versions: what a retired version refuses ===
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_opens_no_docking() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    as_version_1(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    open_docking(&mut scenario, hub_id);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_closes_no_deposits() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    set_deposits(&mut scenario, hub_id, false);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_opens_no_deposits() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, false);
+    retire_this_version(&mut scenario);
+    set_deposits(&mut scenario, hub_id, true);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_cannot_renounce() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    renounce(&mut scenario, OPERATOR);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_cannot_resume_with_a_held_cap() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    reclaim(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    resume(&mut scenario, hub_id);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_cannot_resume_with_a_parked_cap() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    reclaim(&mut scenario, hub_id);
+    let character_id = park_hub_cap_on_character(&mut scenario);
+    retire_this_version(&mut scenario);
+    resume_from_character(&mut scenario, hub_id, character_id);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_switches_no_added_inventory_on() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    enabled_on(&mut scenario, hub_id, INV2);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_creates_no_vault_from_a_parked_cap() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    let character_id = park_hub_cap_on_character(&mut scenario);
+    retire_this_version(&mut scenario);
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut registry = ts::take_shared<VaultRegistry>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let mut character = ts::take_shared_by_id<Entity>(&scenario, character_id);
+    let character_cap = ts::take_from_sender<AccessCap>(&scenario);
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&character_id);
+    let (hub_cap, borrowed) = character.borrow_access(&character_cap, ticket);
+    let (_pending, _operator) = receipt::create_vault(
+        &mut registry,
+        &mut hub,
+        hub_cap,
+        borrowed,
+        INV,
+        scenario.ctx(),
+    );
+    abort
+}
+
+// === Versions: what a retired version still does ===
+
+/// The version 1 calls of `receipt` go on too, each over one `Item`.
+#[test]
+fun retired_version_still_deposits_and_redeems_one_item() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    deposit_one_item(&mut scenario, hub_id, ship_id, 10);
+    redeem_one_item(&mut scenario, hub_id, ship_id, 4);
+    ts::next_tx(&mut scenario, PLAYER);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(inv::balance_of(&hub, INV, lens_key()) == 6);
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// And so do the `upkeep` calls version 1 had.
+#[test]
+fun retired_version_still_runs_upkeep() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+
+    ts::next_tx(&mut scenario, OPERATOR);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let operator = ts::take_from_sender<OperatorCap>(&scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::set_power_grid(
+        &mut config,
+        &operator,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_power_grid"),
+        false,
+        &clock,
+        scenario.ctx(),
+    );
+    assert!(!power_grid::power_grid(&hub).on_at_last_settled());
+    clock.destroy_for_testing();
+    ts::return_to_sender(&scenario, operator);
+    ts::return_shared(hub);
+    ts::return_shared(config);
+
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::power_on(
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_power_grid"),
+        &clock,
+        scenario.ctx(),
+    );
+    assert!(power_grid::power_grid(&hub).on_at_last_settled());
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+
+    switch_off(&mut scenario, hub_id, INV);
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::inventory_on(
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_desired_state"),
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    scenario.end();
+}
+
+/// Its views still answer.
+#[test]
+fun retired_version_still_answers_views() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    retire_this_version(&mut scenario);
+    assert_lens(&mut scenario, hub_id, 10, 0);
+    ts::next_tx(&mut scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(receipt::enabled_inventories(&config, &hub) == vector[INV, INV2]);
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    scenario.end();
+}
+
+// === Versions: retiring ===
+
+/// Every function new since version 1 works while `min_version` is this one.
+#[test]
+fun every_function_works_at_the_current_version() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    retire_older_versions(&mut scenario);
+    assert_min_version(&mut scenario, vault::version());
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    open_docking(&mut scenario, hub_id);
+    dock_new_ship(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    add_inv2(&mut scenario, hub_id);
+    enabled_on(&mut scenario, hub_id, INV2);
+    set_deposits(&mut scenario, hub_id, false);
+    set_deposits(&mut scenario, hub_id, true);
+    reclaim(&mut scenario, hub_id);
+    let character_id = park_hub_cap_on_character(&mut scenario);
+    resume_from_character(&mut scenario, hub_id, character_id);
+    renounce(&mut scenario, STRANGER);
+    check_out(&mut scenario, hub_id, ship_id, 10);
+    scenario.end();
+}
+
+/// A call through an older version cannot undo a later one's retiring.
+#[test]
+fun retire_older_versions_never_lowers() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    ts::next_tx(&mut scenario, ADMIN);
+    let mut registry = ts::take_shared<VaultRegistry>(&scenario);
+    vault::set_min_version_for_testing(&mut registry, vault::version() + 3);
+    ts::return_shared(registry);
+    retire_older_versions(&mut scenario);
+    assert_min_version(&mut scenario, vault::version() + 3);
+    assert!(event::events_by_type<vault::VersionsRetiredEvent>().is_empty());
+    scenario.end();
+}
+
+/// The event names the version retiring moved to.
+#[test]
+fun retiring_emits_the_new_min_version() {
+    let mut scenario = ts::begin(ADMIN);
+    world(&mut scenario);
+    retire_older_versions(&mut scenario);
+    let events = event::events_by_type<vault::VersionsRetiredEvent>();
+    assert!(events.length() == 1);
+    assert!(vault::retired_min_version(&events[0]) == vault::version());
+    scenario.end();
+}
+
+/// A registry nobody retired from lets every version work.
+#[test]
+fun fresh_registry_retires_nothing() {
+    let mut scenario = ts::begin(ADMIN);
+    world(&mut scenario);
+    assert_min_version(&mut scenario, 1);
+    scenario.end();
+}
+
+// === Short vaults: which stock counts ===
+
+/// The check adds up every Inventory backing the vault: INV alone holds less
+/// than the receipts claim, but INV and INV2 together cover them.
+#[test]
+fun stock_across_inventories_covers_deposits() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, KG, KG);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
+    assert_ore(&mut scenario, hub_id, KG + KG / 10, KG);
+    scenario.end();
+}
+
+/// Stock in an Inventory that is offline still counts: it is there, only not
+/// payable now.
+#[test]
+fun offline_stock_still_covers_deposits() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, KG, KG);
+    switch_off(&mut scenario, hub_id, INV2);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
+    assert_ore(&mut scenario, hub_id, KG + KG / 10, KG);
+    scenario.end();
+}
+
+/// Stock the game uninstalls stops counting, so the vault is short.
+#[test, expected_failure(abort_code = receipt::EShortOfItem)]
+fun uninstalled_stock_leaves_the_vault_short() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, KG, KG);
+    uninstall_inv2(&mut scenario, hub_id);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
+    abort
+}
+
+/// The one-`Item` deposit is refused the same way.
+#[test, expected_failure(abort_code = receipt::EShortOfItem)]
+fun short_vault_refuses_a_single_item_deposit() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = reclaim_take_ore_and_resume(&mut scenario);
+    deposit_one_item_of(&mut scenario, hub_id, ship_id, ore_key(), KG / 10);
+    abort
+}
+
+/// One receipt unit short is still short: 1.5001 kg claimed, 1.5 kg held.
+#[test, expected_failure(abort_code = receipt::EShortOfItem)]
+fun burning_less_than_the_shortfall_keeps_deposits_closed() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = reclaim_take_ore_and_resume(&mut scenario);
+    ts::next_tx(&mut scenario, PLAYER);
+    let mut collection = ts::take_shared<Collection>(&scenario);
+    let mut balance = ts::take_from_sender<Balance>(&scenario);
+    let part = balance.split(4_999, scenario.ctx());
+    multicoin::burn(&mut collection, part, scenario.ctx());
+    ts::return_to_sender(&scenario, balance);
+    ts::return_shared(collection);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
     abort
 }

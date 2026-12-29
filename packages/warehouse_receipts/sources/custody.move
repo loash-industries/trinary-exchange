@@ -6,16 +6,20 @@
 /// receipts are outstanding and with no notice to their holders. **A receipt is
 /// therefore only as good as the vault's operator**: nothing on chain stops them
 /// from reclaiming and taking the items, unless they have called
-/// `renounce_reclaim`, which cannot be undone. `vault::reclaim_renounced` tells
-/// a buyer which kind of vault a receipt is from.
+/// `renounce_reclaim`, which cannot be undone. A vault created by version 1
+/// counts as renounced: its receipts were sold before reclaim existed.
+/// `vault::reclaim_renounced` tells a buyer which kind of vault a receipt is from.
+///
+/// Every function here takes the `VaultRegistry`, so a later version can retire
+/// it (see `vault`).
 ///
 /// While the cap is out the vault is inert: nothing mints, redeems or runs
 /// upkeep (see `vault`). `resume_vault` takes the cap back under the same checks
-/// as `create_vault`, on the same collection, and only if the entity again holds
-/// every item the receipts left out at the reclaim claim. So an owner can take
-/// the entity out, have a module installed and resume, with holders whole; one
-/// who removes the items cannot run a vault on that entity again until the
-/// claims are covered.
+/// as `create_vault`, on the same collection. It does not look at the items: an
+/// owner who leaves them in place and resumes has every holder whole again. One
+/// who took some leaves those receipts short, and the vault then takes no
+/// deposit of that item (see `receipt::deposit_for_receipt`), so new depositors
+/// never pay old holders.
 module warehouse_receipts::custody;
 
 use core::{
@@ -24,17 +28,15 @@ use core::{
     docking::Dock,
     entity::Entity
 };
-use inventory::inventory::{Self, CargoIn, CargoOut, Inventory};
-use multicoin::multicoin::Collection;
+use inventory::inventory::{CargoIn, CargoOut, Inventory};
 use power::{
     grid_fuel::{OperateFuelBay, Refuel},
     grid_generator::OperateGenerator,
     grid_load::OperateModule,
     power_grid::SwitchGrid
 };
-use sui::{event, transfer::Receiving, vec_set};
-use variant::variant::Variant;
-use warehouse_receipts::{receipt, vault::{Self, OperatorCap, VaultConfig}};
+use sui::{event, transfer::Receiving};
+use warehouse_receipts::{receipt, vault::{Self, OperatorCap, VaultConfig, VaultRegistry}};
 
 // === Errors ===
 
@@ -49,13 +51,8 @@ const EDepositsClosed: vector<u8> = b"Vault is already closed to deposits";
 #[error(code = 4)]
 const EDepositsOpen: vector<u8> = b"Vault is already open to deposits";
 #[error(code = 5)]
-const EWrongCollection: vector<u8> = b"Collection is not this vault's collection";
-#[error(code = 6)]
-const EStockNotListed: vector<u8> = b"asset_ids must list every item the vault holds";
-#[error(code = 7)]
-const EClaimsNotCovered: vector<u8> = b"Entity holds less than the outstanding receipts claim";
-#[error(code = 8)]
-const EReclaimRenounced: vector<u8> = b"The operator has given up reclaiming this vault for good";
+const EReclaimRenounced: vector<u8> =
+    b"This vault can never be reclaimed: its operator renounced it, or version 1 created it";
 
 // === Events ===
 
@@ -71,14 +68,6 @@ public struct DockingOpenedEvent has copy, drop {
     vault_config_id: ID,
 }
 
-/// The vault now knows that a receipt unit of `asset_id` is `unit` base units.
-public struct UnitRecordedEvent has copy, drop {
-    entity_id: ID,
-    vault_config_id: ID,
-    asset_id: u64,
-    unit: u64,
-}
-
 /// The entity's owner cap can never leave the vault again.
 public struct ReclaimRenouncedEvent has copy, drop {
     entity_id: ID,
@@ -92,8 +81,6 @@ public struct VaultReclaimedEvent has copy, drop {
     vault_config_id: ID,
     collection_id: ID,
     access_cap_id: ID,
-    /// Assets with receipts still outstanding, which the vault no longer backs.
-    owed: vector<u64>,
     new_owner: address,
 }
 
@@ -112,12 +99,14 @@ public struct VaultResumedEvent has copy, drop {
 /// created, back the vault's receipts. Items already in it become vault stock
 /// that no receipt was minted for.
 public fun add_inventory(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
     entity: &mut Entity,
     ticket: Receiving<AccessCap>,
     inventory_id: u64,
     ctx: &mut TxContext,
 ) {
+    registry.assert_current();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(entity.has_component_with_type<Inventory>(inventory_id), ENoInventory);
     let add_redeem = !entity.has_owner_action(receipt::redeem_action_for(config, inventory_id));
@@ -137,11 +126,13 @@ public fun add_inventory(
 
 /// Let anyone dock at the vault. Only a vault created by version 1 needs it.
 public fun open_docking(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
     entity: &mut Entity,
     ticket: Receiving<AccessCap>,
     ctx: &mut TxContext,
 ) {
+    registry.assert_current();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let (cap, borrowed) = config.lend_cap(ticket);
     receipt::open_docking(entity, &cap, ctx);
@@ -152,29 +143,18 @@ public fun open_docking(
     });
 }
 
-/// Keep `variant`'s receipt unit on the vault. `resume_vault` needs it for every
-/// asset in `vault::owed_assets`; call this first, in the same transaction or earlier.
-public fun record_unit(config: &mut VaultConfig, variant: &Variant) {
-    if (config.record_unit(variant)) {
-        event::emit(UnitRecordedEvent {
-            entity_id: config.home_entity_id(),
-            vault_config_id: object::id(config),
-            asset_id: vault::asset_id(&variant.key()),
-            unit: vault::receipt_unit(variant),
-        });
-    }
-}
-
 // === Public Functions: operator ===
 
 /// Stop new receipts. Outstanding ones still redeem.
 public fun close_deposits(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
     operator: &OperatorCap,
     entity: &mut Entity,
     ticket: Receiving<AccessCap>,
     ctx: &mut TxContext,
 ) {
+    registry.assert_current();
     config.assert_operator(operator);
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(entity.has_owner_action(receipt::deposit_action()), EDepositsClosed);
@@ -192,12 +172,14 @@ public fun close_deposits(
 
 /// Take deposits again, into every Inventory that backs the vault's receipts.
 public fun open_deposits(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
     operator: &OperatorCap,
     entity: &mut Entity,
     ticket: Receiving<AccessCap>,
     ctx: &mut TxContext,
 ) {
+    registry.assert_current();
     config.assert_operator(operator);
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(!entity.has_owner_action(receipt::deposit_action()), EDepositsOpen);
@@ -218,7 +200,12 @@ public fun open_deposits(
 /// the vault even when no receipt is left. Selling the `OperatorCap` does not
 /// lift it. Everything else the operator can do stays: closing deposits and
 /// switching power, so they can still interrupt redemptions but not take the items.
-public fun renounce_reclaim(config: &mut VaultConfig, operator: &OperatorCap) {
+public fun renounce_reclaim(
+    registry: &VaultRegistry,
+    config: &mut VaultConfig,
+    operator: &OperatorCap,
+) {
+    registry.assert_current();
     config.assert_operator(operator);
     assert!(!config.reclaim_renounced(), EReclaimRenounced);
     config.renounce_reclaim();
@@ -231,32 +218,30 @@ public fun renounce_reclaim(config: &mut VaultConfig, operator: &OperatorCap) {
 
 /// Take the entity's owner cap back out of the vault, to `new_owner`: a wallet,
 /// or the address of the owner's Character, where the game keeps structure caps.
-/// A wrong address loses the structure. Aborts after `renounce_reclaim`.
+/// A wrong address loses the structure. Aborts after `renounce_reclaim`, and on
+/// a vault version 1 created.
 ///
-/// `asset_ids` must list every item in the vault's Inventories (empty when they
-/// are empty). Those with receipts outstanding are kept in `vault::owed_assets`:
-/// the receipts redeem nothing until `resume_vault`, which insists that the
-/// entity covers them.
+/// Receipts still out redeem nothing until `resume_vault`, and then only from
+/// what the entity holds by then.
 ///
 /// The vault's actions and access rules are removed, so the entity is as it was
 /// before `create_vault`. The `OperatorCap` is deleted: `resume_vault` gives a
 /// new one to whoever owns the entity then. The hub-share payout address stays
 /// as it is until that operator changes it.
 public fun reclaim(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
     operator: OperatorCap,
-    collection: &Collection,
     entity: &mut Entity,
     ticket: Receiving<AccessCap>,
-    asset_ids: vector<u64>,
     new_owner: address,
     ctx: &mut TxContext,
 ) {
+    registry.assert_current();
     config.assert_operator(&operator);
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(!config.reclaim_renounced(), EReclaimRenounced);
     vault::destroy_operator(operator);
-    let owed = owed_of(config, collection, entity, asset_ids);
 
     let (cap, borrowed) = config.lend_cap(ticket);
     unseal(entity, &cap, ctx);
@@ -265,10 +250,9 @@ public fun reclaim(
         vault_config_id: object::id(config),
         collection_id: config.collection_id(),
         access_cap_id: object::id(&cap),
-        owed,
         new_owner,
     });
-    config.release_cap(cap, borrowed, owed, new_owner);
+    config.release_cap(cap, borrowed, new_owner);
 }
 
 // === Public Functions: entity owner ===
@@ -278,62 +262,40 @@ public fun reclaim(
 /// access policy, as for `receipt::create_vault`. Every Inventory installed by
 /// now backs the receipts. Returns the vault's new `OperatorCap`.
 ///
-/// Aborts unless the Inventories cover the receipts outstanding for every asset
-/// in `vault::owed_assets`, each of which needs `record_unit` first. Any other
-/// items in them stay in the vault until the next reclaim.
-///
-/// Receipts the game admin had left with nothing in stock behind them (see
-/// `receipt`) are not in that list unless the reclaim named them, and would
-/// share in new deposits of the same item. `receipt::is_solvent` tells.
+/// Whatever the Inventories hold backs the receipts again: items with no
+/// receipt stay in the vault until the next reclaim, and receipts with too few
+/// items behind them are short. `receipt::is_solvent` tells which.
 public fun resume_vault(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
-    collection: &Collection,
     entity: &mut Entity,
     cap: AccessCap,
     borrowed: ReturnReceipt,
     inventory_id: u64,
     ctx: &mut TxContext,
 ): OperatorCap {
-    let operator = resume(config, collection, entity, &cap, inventory_id, ctx);
+    registry.assert_current();
+    let operator = resume(config, entity, &cap, inventory_id, ctx);
     access_cap::transfer_with_receipt(cap, borrowed, config.custody_address());
     operator
 }
 
 /// `resume_vault` for an owner cap held directly in the caller's wallet.
 public fun resume_vault_with_held_cap(
+    registry: &VaultRegistry,
     config: &mut VaultConfig,
-    collection: &Collection,
     entity: &mut Entity,
     cap: AccessCap,
     inventory_id: u64,
     ctx: &mut TxContext,
 ): OperatorCap {
-    let operator = resume(config, collection, entity, &cap, inventory_id, ctx);
+    registry.assert_current();
+    let operator = resume(config, entity, &cap, inventory_id, ctx);
     access_cap::transfer_access(cap, config.custody_address());
     operator
 }
 
 // === Private Functions ===
-
-/// The assets in `asset_ids` with receipts outstanding. Aborts unless
-/// `asset_ids` has every item in the vault's Inventories. A receipt that can be
-/// redeemed is for an item some Inventory holds, so this misses none of those.
-fun owed_of(
-    config: &VaultConfig,
-    collection: &Collection,
-    entity: &Entity,
-    asset_ids: vector<u64>,
-): vector<u64> {
-    assert!(object::id(collection) == config.collection_id(), EWrongCollection);
-    // A set, so that no repeated id can stand in for one left out.
-    let asset_ids = vec_set::from_keys(asset_ids).into_keys();
-    receipt::enabled_inventories(config, entity).do!(|inventory_id| {
-        let items = inventory::inventory(entity, inventory_id).items();
-        let listed = asset_ids.count!(|id| items.balance(config.asset_key(*id)) > 0);
-        assert!(listed == items.balance_count(), EStockNotListed);
-    });
-    asset_ids.filter!(|id| vault::total_supply(collection, *id) > 0)
-}
 
 /// Remove every owner action and access rule. A vault's entity starts with none
 /// and only this package can add any, so all of them are the vault's.
@@ -364,7 +326,6 @@ fun clear_rules<P>(entity: &mut Entity, cap: &AccessCap, ctx: &mut TxContext) {
 
 fun resume(
     config: &mut VaultConfig,
-    collection: &Collection,
     entity: &mut Entity,
     cap: &AccessCap,
     inventory_id: u64,
@@ -372,17 +333,8 @@ fun resume(
 ): OperatorCap {
     assert!(config.home_entity_id() == entity.id(), EWrongEntity);
     receipt::assert_sealable(entity, cap, inventory_id);
-    assert!(object::id(collection) == config.collection_id(), EWrongCollection);
-    let (operator, owed) = config.rebind(inventory_id, object::id(cap), ctx);
+    let operator = config.rebind(inventory_id, object::id(cap), ctx);
     receipt::seal(config, entity, cap, ctx);
-    owed.do!(|asset_id| {
-        let outstanding = vault::total_supply(collection, asset_id) as u128;
-        if (outstanding > 0) {
-            let claimed = outstanding * (config.recorded_unit(asset_id) as u128);
-            let held = receipt::stock_of(config, entity, config.asset_key(asset_id));
-            assert!(held >= claimed, EClaimsNotCovered);
-        }
-    });
     event::emit(VaultResumedEvent {
         entity_id: entity.id(),
         vault_config_id: object::id(config),
@@ -407,16 +359,10 @@ fun emit_deposits_open(config: &VaultConfig, open: bool) {
 #[test_only]
 public fun deposits_open_fields(e: &DepositsOpenChangedEvent): (ID, bool) { (e.entity_id, e.open) }
 
-/// `(entity_id, asset_id, unit)`.
+/// `(entity_id, new_owner)`.
 #[test_only]
-public fun unit_recorded_fields(e: &UnitRecordedEvent): (ID, u64, u64) {
-    (e.entity_id, e.asset_id, e.unit)
-}
-
-/// `(entity_id, owed, new_owner)`.
-#[test_only]
-public fun reclaimed_fields(e: &VaultReclaimedEvent): (ID, vector<u64>, address) {
-    (e.entity_id, e.owed, e.new_owner)
+public fun reclaimed_fields(e: &VaultReclaimedEvent): (ID, address) {
+    (e.entity_id, e.new_owner)
 }
 
 /// `(entity_id, inventory_id, operator_cap_id)`.
@@ -434,6 +380,7 @@ public fun as_version_1_for_testing(
     ticket: Receiving<AccessCap>,
     ctx: &mut TxContext,
 ) {
+    config.as_version_1_for_testing();
     let (cap, borrowed) = config.lend_cap(ticket);
     clear_rules<CargoIn>(entity, &cap, ctx);
     clear_rules<CargoOut>(entity, &cap, ctx);

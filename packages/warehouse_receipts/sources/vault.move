@@ -28,6 +28,14 @@
 /// every published version of this package, so none of them works until
 /// `custody::resume_vault` binds the config to its entity again.
 ///
+/// Versions. Every function added since version 1 takes the `VaultRegistry` and
+/// aborts once the registry's `min_version` is above the `VERSION` it was
+/// published with. `retire_older_versions` raises it to the newest version
+/// published, so an upgrade can retire the code it replaces, e.g. a `reclaim`
+/// without notice. Functions version 1 already had keep their version 1
+/// signatures and cannot take the registry: those of every version stay
+/// callable (they mint, redeem and run upkeep, and nothing else).
+///
 /// The config stores nothing per asset. A deposit reads the item's decimals
 /// from the `Item`; a redemption reads them from the item's world `Variant`,
 /// which is frozen, so they cannot drift between the two.
@@ -36,7 +44,7 @@ module warehouse_receipts::vault;
 use core::access_cap::{Self, AccessCap, ReturnReceipt};
 use multicoin::multicoin::{Self, Balance, Collection, CollectionCap};
 use std::string::String;
-use sui::{derived_object, dynamic_field as df, transfer::Receiving};
+use sui::{derived_object, dynamic_field as df, event, transfer::Receiving};
 use variant::variant::{Self, Variant, VariantKey};
 
 // === Errors ===
@@ -60,7 +68,13 @@ const EWrongVariant: vector<u8> = b"Variant is not the item variant of this rece
 #[error(code = 8)]
 const ENotReclaimed: vector<u8> = b"Vault still holds its entity's owner cap";
 #[error(code = 9)]
-const EUnitNotRecorded: vector<u8> = b"Record this item's unit first (custody::record_unit)";
+const EVersionRetired: vector<u8> =
+    b"This version of warehouse_receipts is retired: call the latest one";
+
+// === Versions ===
+
+/// This version of the package. Raise it in every upgrade.
+const VERSION: u64 = 2;
 
 // === Constants ===
 
@@ -78,6 +92,15 @@ public struct VaultRegistry has key {
     id: UID,
 }
 
+/// Dynamic-field key on the `VaultRegistry`, holding the oldest package version
+/// whose functions still work (a `u64`). Absent until the first
+/// `retire_older_versions`.
+public struct MinVersionKey() has copy, drop, store;
+
+/// Dynamic-field key on a `VaultConfig`, holding the package version that
+/// created it (a `u64`). Absent on a vault created by version 1.
+public struct CreatedByKey() has copy, drop, store;
+
 /// Derivation key: the world entity a vault is bound to.
 public struct VaultKey(ID) has copy, drop, store;
 
@@ -87,17 +110,11 @@ public struct ReclaimedKey() has copy, drop, store;
 public struct Reclaimed has drop, store {
     /// The entity the config was bound to.
     entity_id: ID,
-    /// Assets with receipts outstanding when the cap left. Nothing mints while
-    /// reclaimed, so their supply can only fall.
-    owed: vector<u64>,
 }
 
 /// Dynamic-field key on a `VaultConfig` whose operator gave up reclaiming it.
 /// Nothing removes it.
 public struct ReclaimRenouncedKey() has copy, drop, store;
-
-/// Dynamic-field key on a `VaultConfig`: base units per receipt unit of an asset.
-public struct UnitKey(u64) has copy, drop, store;
 
 /// The vault bound to one world entity. Shared. No `store`.
 public struct VaultConfig has key {
@@ -122,6 +139,13 @@ public struct OperatorCap has key, store {
     vault_id: ID,
 }
 
+// === Events ===
+
+/// Functions of every version below `min_version` abort from now on.
+public struct VersionsRetiredEvent has copy, drop {
+    min_version: u64,
+}
+
 // === Init ===
 
 fun init(ctx: &mut TxContext) {
@@ -138,11 +162,20 @@ public(package) fun create(
     access_cap_id: ID,
     ctx: &mut TxContext,
 ): (VaultConfig, Collection, OperatorCap) {
+    registry.assert_current();
     assert!(!derived_object::exists(&registry.id, VaultKey(entity_id)), EVaultExists);
     let id = derived_object::claim(&mut registry.id, VaultKey(entity_id));
     let (collection, collection_cap) = multicoin::new_collection(ctx);
     let operator = OperatorCap { id: object::new(ctx), vault_id: id.to_inner() };
-    let config = VaultConfig { id, entity_id, inventory_id, tenant, access_cap_id, collection_cap };
+    let mut config = VaultConfig {
+        id,
+        entity_id,
+        inventory_id,
+        tenant,
+        access_cap_id,
+        collection_cap,
+    };
+    df::add(&mut config.id, CreatedByKey(), VERSION);
     (config, collection, operator)
 }
 
@@ -170,35 +203,33 @@ public(package) fun take_back_cap(
 }
 
 /// Give the custodied owner cap to `new_owner` and unbind the config from its
-/// entity, leaving receipts of the `owed` assets outstanding.
+/// entity. Receipts still out stay as they are.
 public(package) fun release_cap(
     config: &mut VaultConfig,
     cap: AccessCap,
     receipt: ReturnReceipt,
-    owed: vector<u64>,
     new_owner: address,
 ) {
     access_cap::transfer_from(&mut config.id, cap, receipt, new_owner);
-    df::add(&mut config.id, ReclaimedKey(), Reclaimed { entity_id: config.entity_id, owed });
+    df::add(&mut config.id, ReclaimedKey(), Reclaimed { entity_id: config.entity_id });
     config.entity_id = @0x0.to_id();
 }
 
 /// Bind a reclaimed config to its entity again, over primary Inventory
-/// `inventory_id` and owner cap `access_cap_id`. Returns the new `OperatorCap`
-/// and the assets the caller must check are covered.
+/// `inventory_id` and owner cap `access_cap_id`. Returns the new `OperatorCap`.
 public(package) fun rebind(
     config: &mut VaultConfig,
     inventory_id: u64,
     access_cap_id: ID,
     ctx: &mut TxContext,
-): (OperatorCap, vector<u64>) {
+): OperatorCap {
     assert!(config.is_reclaimed(), ENotReclaimed);
-    let Reclaimed { entity_id, owed } = df::remove(&mut config.id, ReclaimedKey());
+    let Reclaimed { entity_id } = df::remove(&mut config.id, ReclaimedKey());
     config.entity_id = entity_id;
     config.inventory_id = inventory_id;
     config.access_cap_id = access_cap_id;
     // `reclaim` deleted the last one.
-    (OperatorCap { id: object::new(ctx), vault_id: object::id(config) }, owed)
+    OperatorCap { id: object::new(ctx), vault_id: object::id(config) }
 }
 
 public(package) fun destroy_operator(cap: OperatorCap) {
@@ -208,22 +239,6 @@ public(package) fun destroy_operator(cap: OperatorCap) {
 
 public(package) fun renounce_reclaim(config: &mut VaultConfig) {
     df::add(&mut config.id, ReclaimRenouncedKey(), true);
-}
-
-/// Keep `variant`'s receipt unit on the config. A `Variant` is frozen, so it
-/// never goes stale. Returns whether it was new.
-public(package) fun record_unit(config: &mut VaultConfig, variant: &Variant): bool {
-    let key = variant.key();
-    assert!(key.tenant() == config.tenant, EWrongTenant);
-    let unit_key = UnitKey(asset_id(&key));
-    let is_new = !df::exists(&config.id, unit_key);
-    if (is_new) df::add(&mut config.id, unit_key, receipt_unit(variant));
-    is_new
-}
-
-public(package) fun recorded_unit(config: &VaultConfig, asset_id: u64): u64 {
-    assert!(df::exists(&config.id, UnitKey(asset_id)), EUnitNotRecorded);
-    *df::borrow(&config.id, UnitKey(asset_id))
 }
 
 /// Mint receipts for `quantity` base units of `key`, an item with `decimals`.
@@ -263,7 +278,40 @@ public(package) fun burn(
     (key, amount * unit, amount)
 }
 
+/// Abort if this version of the package is retired.
+public(package) fun assert_current(registry: &VaultRegistry) {
+    assert!(registry.min_version() <= VERSION, EVersionRetired);
+}
+
+// === Public Functions ===
+
+/// Retire every version of this package older than this one: their functions
+/// that take the registry abort from now on. Anyone may call it, as it only
+/// ever moves to code the package's publisher has published. Does nothing if
+/// they are retired already.
+public fun retire_older_versions(registry: &mut VaultRegistry) {
+    if (registry.min_version() >= VERSION) return;
+    if (df::exists(&registry.id, MinVersionKey())) {
+        *df::borrow_mut(&mut registry.id, MinVersionKey()) = VERSION;
+    } else {
+        df::add(&mut registry.id, MinVersionKey(), VERSION);
+    };
+    event::emit(VersionsRetiredEvent { min_version: VERSION });
+}
+
 // === View Functions ===
+
+/// The oldest package version whose functions still work. Version 1 has no
+/// version check, so 1 means every version works.
+public fun min_version(registry: &VaultRegistry): u64 {
+    if (df::exists(&registry.id, MinVersionKey())) *df::borrow(&registry.id, MinVersionKey())
+    else 1
+}
+
+/// The package version that created the vault.
+public fun created_by(config: &VaultConfig): u64 {
+    if (df::exists(&config.id, CreatedByKey())) *df::borrow(&config.id, CreatedByKey()) else 1
+}
 
 /// The entity backing the receipts; 0x0 while the vault is reclaimed.
 public fun entity_id(config: &VaultConfig): ID { config.entity_id }
@@ -275,19 +323,15 @@ public fun is_reclaimed(config: &VaultConfig): bool {
 
 /// The entity's owner cap can never leave this vault: only a redemption frees
 /// the items behind its receipts (see `receipt` for what no vault can stop).
+/// True when the operator renounced reclaim, and for every vault version 1
+/// created: its receipts were sold before reclaim existed.
 public fun reclaim_renounced(config: &VaultConfig): bool {
-    df::exists(&config.id, ReclaimRenouncedKey())
+    df::exists(&config.id, ReclaimRenouncedKey()) || config.created_by() == 1
 }
 
 /// The entity this vault belongs to, reclaimed or not.
 public fun home_entity_id(config: &VaultConfig): ID {
     if (config.is_reclaimed()) config.reclaimed().entity_id else config.entity_id
-}
-
-/// Assets whose receipts `custody::resume_vault` must find covered. Empty
-/// unless the vault is reclaimed.
-public fun owed_assets(config: &VaultConfig): vector<u64> {
-    if (config.is_reclaimed()) config.reclaimed().owed else vector[]
 }
 
 public fun inventory_id(config: &VaultConfig): u64 { config.inventory_id }
@@ -368,3 +412,25 @@ fun reclaimed(config: &VaultConfig): &Reclaimed {
 public fun init_for_testing(ctx: &mut TxContext) {
     init(ctx);
 }
+
+/// Make `config` look created by version 1.
+#[test_only]
+public fun as_version_1_for_testing(config: &mut VaultConfig) {
+    let _: u64 = df::remove(&mut config.id, CreatedByKey());
+}
+
+/// Retire every version below `min_version`, as a later upgrade would.
+#[test_only]
+public fun set_min_version_for_testing(registry: &mut VaultRegistry, min_version: u64) {
+    if (df::exists(&registry.id, MinVersionKey())) {
+        *df::borrow_mut(&mut registry.id, MinVersionKey()) = min_version;
+    } else {
+        df::add(&mut registry.id, MinVersionKey(), min_version);
+    }
+}
+
+#[test_only]
+public fun version(): u64 { VERSION }
+
+#[test_only]
+public fun retired_min_version(e: &VersionsRetiredEvent): u64 { e.min_version }
