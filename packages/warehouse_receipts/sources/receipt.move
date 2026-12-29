@@ -1,7 +1,9 @@
 /// Warehouse receipts on world-contracts v1 Inventories, under ADR 0007 access control.
 ///
 /// Minting a receipt locks items in one of the vault entity's Inventories, and
-/// burning a receipt is the only way to free them. A receipt is a bearer claim
+/// while the vault is running, burning a receipt is the only way to free them.
+/// The owner can end that with a public notice (see `custody`): holders who do
+/// not redeem in time depend on the owner. A receipt is a bearer claim
 /// on exactly its amount: one unit is 0.0001 kg of a mass item or one unit item
 /// (see `vault`), and whoever holds it can redeem it.
 ///
@@ -339,11 +341,8 @@ public fun is_solvent(
     let outstanding = vault::total_supply(collection, vault::asset_id(&key));
     if (outstanding == 0) return true;
     // In u128: an insolvent vault's receipts could claim more than a u64 of base units.
-    let mut held = 0u128;
-    enabled_inventories(config, entity).do!(
-        |id| held = held + (inventory::balance_of(entity, id, key) as u128),
-    );
-    held >= (outstanding as u128) * (vault::receipt_unit(variant) as u128)
+    stock_of(config, entity, key) >=
+        (outstanding as u128) * (vault::receipt_unit(variant) as u128)
 }
 
 // === Package Functions ===
@@ -364,13 +363,15 @@ public(package) fun assert_sealable(entity: &Entity, cap: &AccessCap, inventory_
         EPolicyNotClean,
     );
     assert!(entity.owner_action_names().is_empty(), EOwnerActionsExist);
-    // Anything already in an Inventory would be stranded: no receipt redeems it.
-    installed_inventories(entity).do!(
-        |id| assert!(
-            inventory::inventory(entity, id).items().balance_count() == 0,
-            EInventoryNotEmpty,
-        ),
+}
+
+/// Base units of `key` in the vault's enabled Inventories together.
+public(package) fun stock_of(config: &VaultConfig, entity: &Entity, key: VariantKey): u128 {
+    let mut held = 0u128;
+    enabled_inventories(config, entity).do!(
+        |id| held = held + (inventory::balance_of(entity, id, key) as u128),
     );
+    held
 }
 
 /// Set the vault's actions and access rules on a sealable `entity`, over every
@@ -504,6 +505,13 @@ fun configure(
     ctx: &mut TxContext,
 ): (PendingVault, OperatorCap) {
     assert_sealable(entity, cap, inventory_id);
+    // Anything already in an Inventory would be stranded: no receipt redeems it.
+    installed_inventories(entity).do!(
+        |id| assert!(
+            inventory::inventory(entity, id).items().balance_count() == 0,
+            EInventoryNotEmpty,
+        ),
+    );
     let entity_id = entity.id();
     let (config, collection, operator) = vault::create(
         registry,

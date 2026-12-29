@@ -8,19 +8,21 @@ collection.
 Triex stores one payout address per `collection_id`, in the shared
 `fee_policy::OperatorPayouts` object. Only this package can write it, and it
 writes only for the holder of the vault's warehouse_receipts `OperatorCap`
-(the cap `receipt::create_vault`, or later `custody::resume_vault`, returned for
-that `VaultConfig`).
+(the cap `receipt::create_vault`, or later `custody::resume_vault` or
+`custody::cancel_reclaim`, returned for that `VaultConfig`).
 
 Cycle 8: `create_vault` parks the world entity's owner `AccessCap` on the
 `VaultConfig`, so nobody holds a structure cap for a working vault hub. The
 `OperatorCap` stands in for it: at most one per vault, `key, store`,
 transferable. The adapter reads no world object.
 
-`custody::reclaim` gives the structure cap back once no receipt is outstanding
-for anything the vault holds, and deletes the `OperatorCap`. The payout address
-stays as it is, and claims keep paying it, until the vault is resumed and the
-holder of the new `OperatorCap` calls `update_operator`. An operator giving up
-the structure should first claim every pool and re-point the address.
+An operator can take the structure cap back: `custody::reclaim` at once when no
+receipt is outstanding for anything the vault holds, or
+`custody::announce_reclaim` with 7 days' notice otherwise. Both delete the
+`OperatorCap`. The payout address stays as it is, and claims keep paying it,
+until the vault is resumed (or the notice cancelled) and the holder of the new
+`OperatorCap` calls `update_operator`. An operator giving up the structure
+should first claim every pool and re-point the address.
 
 ## Entry points
 
@@ -63,7 +65,7 @@ skip it when `fee_policy::operator_beneficiary(collection_id)` is already set
 ### Selling a hub
 
 Selling the hub is selling its `OperatorCap`, which includes the right to
-`custody::reclaim` the structure. The payout address does not
+take the structure back. The payout address does not
 follow the cap, so the seller hands over in one PTB:
 `update_operator(…, buyerAddress)` → transfer the `OperatorCap`. Any backlog
 still unclaimed at that point pays the buyer, so the seller claims every pool
