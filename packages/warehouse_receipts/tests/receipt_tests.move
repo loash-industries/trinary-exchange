@@ -17,7 +17,7 @@ use core::{
     requirement::Requirement,
     test_helpers::{claim, setup, take_acl, take_registry, tenant}
 };
-use inventory::inventory as inv;
+use inventory::{inventory as inv, item};
 use multicoin::multicoin::{Self, Balance, Collection};
 use power::{grid_fuel, grid_generator, grid_load, grid_scenario, power_grid};
 use std::string;
@@ -586,7 +586,7 @@ fun redeem_with_another_variant_aborts() {
 
 /// Strict 1:1, no reserve: with 1.0050 kg in the vault, redeeming 1.0000 kg
 /// would leave 0.0050 kg, which the world refuses.
-#[test, expected_failure(abort_code = receipt::EMinimumAmount)]
+#[test, expected_failure(abort_code = item::ERemainderBelowMinimum)]
 fun mass_redeem_cannot_leave_under_0_01_kg() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_vault(&mut scenario, 1_005_000_000);
@@ -601,7 +601,7 @@ fun mass_redeem_cannot_leave_under_0_01_kg() {
 }
 
 /// A receipt under 0.01 kg cannot be redeemed on its own.
-#[test, expected_failure(abort_code = receipt::EMinimumAmount)]
+#[test, expected_failure(abort_code = item::EBelowMinimum)]
 fun mass_redeem_under_0_01_kg_aborts() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_vault(&mut scenario, KG);

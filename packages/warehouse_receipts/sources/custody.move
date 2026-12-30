@@ -35,8 +35,8 @@ use power::{
     grid_load::OperateModule,
     power_grid::SwitchGrid
 };
-use sui::{event, transfer::Receiving};
-use warehouse_receipts::{receipt, vault::{Self, OperatorCap, VaultConfig, VaultRegistry}};
+use sui::{clock::Clock, event, transfer::Receiving};
+use warehouse_receipts::{batch, receipt, vault::{Self, OperatorCap, VaultConfig, VaultRegistry}};
 
 // === Errors ===
 
@@ -53,6 +53,8 @@ const EDepositsOpen: vector<u8> = b"Vault is already open to deposits";
 #[error(code = 5)]
 const EReclaimRenounced: vector<u8> =
     b"This vault can never be reclaimed: its operator renounced it, or version 1 created it";
+#[error(code = 6)]
+const ESameInventory: vector<u8> = b"Stock can only move between two different Inventories";
 
 // === Events ===
 
@@ -66,6 +68,16 @@ public struct DepositsOpenChangedEvent has copy, drop {
 public struct DockingOpenedEvent has copy, drop {
     entity_id: ID,
     vault_config_id: ID,
+}
+
+/// Stock moved between two of the vault's Inventories. Receipts are unchanged.
+public struct StockMovedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+    from: u64,
+    to: u64,
+    asset_ids: vector<u64>,
+    quantities: vector<u64>,
 }
 
 /// The entity's owner cap can never leave the vault again.
@@ -140,6 +152,40 @@ public fun open_docking(
     event::emit(DockingOpenedEvent {
         entity_id: entity.id(),
         vault_config_id: object::id(config),
+    });
+}
+
+/// Move `quantities[i]` base units of receipt asset `asset_ids[i]` from the
+/// vault's Inventory `from` to its Inventory `to`, e.g. to join small stacks so
+/// a claim can be paid from one, or to empty one and get its storage refunded.
+/// Receipts are unchanged: the items back them wherever they are. The world's
+/// rules apply: both Inventories online, room in `to`, and none or at least
+/// 0.01 kg left of each stack. `to` must take deposits, so nothing moves while
+/// deposits are closed.
+public fun move_stock(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    entity: &mut Entity,
+    from: u64,
+    to: u64,
+    asset_ids: vector<u64>,
+    quantities: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    registry.assert_current();
+    batch::assert_rows(vector[asset_ids.length(), quantities.length()]);
+    assert!(from != to, ESameInventory);
+    let keys = asset_ids.map_ref!(|asset_id| config.asset_key(*asset_id));
+    let items = receipt::free_items(config, entity, from, keys, quantities, clock, ctx);
+    receipt::lock_items(config, entity, to, items, clock, ctx);
+    event::emit(StockMovedEvent {
+        entity_id: entity.id(),
+        vault_config_id: object::id(config),
+        from,
+        to,
+        asset_ids,
+        quantities,
     });
 }
 

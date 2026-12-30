@@ -12,13 +12,14 @@ use core::{
     entity::{Self, Entity},
     test_helpers::{claim, take_acl, take_registry}
 };
-use inventory::inventory as inv;
+use inventory::{inventory as inv, item};
 use multicoin::multicoin::{Self, Balance, Collection};
 use power::{grid_load, power_grid};
 use std::string;
 use sui::{clock, event, test_scenario as ts};
 use variant::variant::VariantKey;
 use warehouse_receipts::{
+    batch,
     custody,
     port,
     receipt,
@@ -53,6 +54,9 @@ const INV2: u64 = 0x52;
 const DRAW: u64 = 1_000_000_000;
 const CAPACITY: u64 = 1_000_000;
 const ORE_ASSET: u64 = (3 << 32) | 77;
+const LENS_ASSET: u64 = (7 << 32) | 55;
+/// Base units per receipt unit of ORE, a mass item with 9 decimals.
+const ORE_UNIT: u64 = 100_000;
 const KG: u64 = 1_000_000_000;
 const CHARACTER: u64 = 0x1C;
 const GRAM: u64 = 1_000_000;
@@ -305,6 +309,257 @@ fun burn_receipt(scenario: &mut ts::Scenario) {
     let balance = ts::take_from_sender<Balance>(scenario);
     multicoin::burn(&mut collection, balance, scenario.ctx());
     ts::return_shared(collection);
+}
+
+/// Base units per receipt unit of a test asset.
+fun unit_of(asset_id: u64): u64 { if (asset_id == ORE_ASSET) ORE_UNIT else 1 }
+
+/// PLAYER checks in one row per part from their ship's INV: `quantities[i]` of
+/// `asset_ids[i]` into the hub's Inventory `hub_ids[i]`, and keeps the receipts.
+fun check_in_rows(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    asset_ids: vector<u64>,
+    hub_ids: vector<u64>,
+    quantities: vector<u64>,
+) {
+    let ship_ids = asset_ids.map_ref!(|_| INV);
+    check_in_routed(scenario, hub_id, ship_id, asset_ids, ship_ids, hub_ids, quantities);
+}
+
+/// `check_in_rows` from the ship's Inventories `ship_ids`.
+fun check_in_routed(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    asset_ids: vector<u64>,
+    ship_ids: vector<u64>,
+    hub_ids: vector<u64>,
+    quantities: vector<u64>,
+) {
+    ts::next_tx(scenario, PLAYER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let mut collection = ts::take_shared<Collection>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
+    let cap = ts::take_from_sender_by_id<AccessCap>(scenario, ship.access_cap_id().destroy_some());
+    let clock = clock::create_for_testing(scenario.ctx());
+    let receipts = port::check_in_batch(
+        &registry,
+        &config,
+        &mut collection,
+        &mut hub,
+        &mut ship,
+        &cap,
+        asset_ids,
+        ship_ids,
+        hub_ids,
+        quantities,
+        &clock,
+        scenario.ctx(),
+    );
+    receipts.do!(|receipt| transfer::public_transfer(receipt, PLAYER));
+    clock.destroy_for_testing();
+    ts::return_to_sender(scenario, cap);
+    ts::return_shared(ship);
+    ts::return_shared(hub);
+    ts::return_shared(collection);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// PLAYER's receipt of `asset_id`, taken out of their wallet.
+fun take_receipt(scenario: &ts::Scenario, asset_id: u64): Balance {
+    let mut found = option::none();
+    ts::ids_for_sender<Balance>(scenario).do!(|id| {
+        let receipt = ts::take_from_sender_by_id<Balance>(scenario, id);
+        if (found.is_none() && receipt.asset_id() == asset_id) found.fill(receipt)
+        else ts::return_to_sender(scenario, receipt);
+    });
+    found.destroy_some()
+}
+
+/// PLAYER checks out one row per part into their ship's INV: `quantities[i]`
+/// base units of `asset_ids[i]` from the hub's Inventory `hub_ids[i]`, paying
+/// with exactly that much of their receipts.
+fun check_out_rows(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    asset_ids: vector<u64>,
+    hub_ids: vector<u64>,
+    quantities: vector<u64>,
+) {
+    ts::next_tx(scenario, PLAYER);
+    let (assets, rows) = batch::group(&asset_ids);
+    let mut held = ts::ids_for_sender<Balance>(scenario).map!(
+        |id| ts::take_from_sender_by_id<Balance>(scenario, id),
+    );
+    let mut receipts = vector[];
+    assets.zip_do!(rows, |asset_id, rows| {
+        let mut total = 0;
+        rows.do!(|row| total = total + quantities[row]);
+        let mut i = 0;
+        while (held[i].asset_id() != asset_id) i = i + 1;
+        receipts.push_back((&mut held[i]).split(total / unit_of(asset_id), scenario.ctx()));
+    });
+    held.do!(|receipt| ts::return_to_sender(scenario, receipt));
+    let ship_ids = asset_ids.map_ref!(|_| INV);
+    check_out_with(scenario, hub_id, ship_id, receipts, asset_ids, hub_ids, ship_ids, quantities);
+}
+
+/// PLAYER pays `receipts` for the rows, into the ship's Inventories `ship_ids`.
+fun check_out_with(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    ship_id: ID,
+    receipts: vector<Balance>,
+    asset_ids: vector<u64>,
+    hub_ids: vector<u64>,
+    ship_ids: vector<u64>,
+    quantities: vector<u64>,
+) {
+    ts::next_tx(scenario, PLAYER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let mut collection = ts::take_shared<Collection>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
+    let cap = ts::take_from_sender_by_id<AccessCap>(scenario, ship.access_cap_id().destroy_some());
+    let clock = clock::create_for_testing(scenario.ctx());
+    port::check_out_batch(
+        &registry,
+        &config,
+        &mut collection,
+        &mut hub,
+        receipts,
+        &mut ship,
+        &cap,
+        asset_ids,
+        hub_ids,
+        ship_ids,
+        quantities,
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_to_sender(scenario, cap);
+    ts::return_shared(ship);
+    ts::return_shared(hub);
+    ts::return_shared(collection);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// STRANGER moves stock between two of the vault's Inventories.
+fun move_stock(
+    scenario: &mut ts::Scenario,
+    hub_id: ID,
+    from: u64,
+    to: u64,
+    asset_ids: vector<u64>,
+    quantities: vector<u64>,
+) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    custody::move_stock(
+        &registry,
+        &config,
+        &mut hub,
+        from,
+        to,
+        asset_ids,
+        quantities,
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// The ship gets a second Inventory, INV2, and PLAYER moves `quantity` LENS into it.
+fun ship_inv2_with_lens(scenario: &mut ts::Scenario, ship_id: ID, quantity: u64) {
+    install_inv2(scenario, ship_id);
+    ts::next_tx(scenario, PLAYER);
+    let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
+    let cap = ts::take_from_sender<AccessCap>(scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let item = port::withdraw(&mut ship, &cap, INV, lens_key(), quantity, &clock, scenario.ctx());
+    port::deposit(&mut ship, &cap, INV2, item, &clock, scenario.ctx());
+    clock.destroy_for_testing();
+    ts::return_to_sender(scenario, cap);
+    ts::return_shared(ship);
+}
+
+fun assert_ship_inv(
+    scenario: &mut ts::Scenario,
+    ship_id: ID,
+    inventory_id: u64,
+    key: VariantKey,
+    quantity: u64,
+) {
+    ts::next_tx(scenario, PLAYER);
+    let ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
+    assert!(inv::balance_of(&ship, inventory_id, key) == quantity);
+    ts::return_shared(ship);
+}
+
+/// The item decimals the vault has recorded for `asset_id`, if any.
+fun recorded(scenario: &mut ts::Scenario, asset_id: u64): Option<u8> {
+    ts::next_tx(scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let collection = ts::take_shared<Collection>(scenario);
+    let decimals = if (config.has_recorded_decimals(&collection, asset_id)) {
+        option::some(config.recorded_decimals(&collection, asset_id))
+    } else option::none();
+    ts::return_shared(collection);
+    ts::return_shared(config);
+    decimals
+}
+
+/// PLAYER deposits `quantity` of ORE as version 1 did: locked, and a receipt
+/// minted with no decimals recorded.
+fun deposit_ore_as_version_1(scenario: &mut ts::Scenario, hub_id: ID, ship_id: ID, quantity: u64) {
+    ts::next_tx(scenario, PLAYER);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let mut collection = ts::take_shared<Collection>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let mut ship = ts::take_shared_by_id<Entity>(scenario, ship_id);
+    let cap = ts::take_from_sender<AccessCap>(scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let item = port::withdraw(&mut ship, &cap, INV, ore_key(), quantity, &clock, scenario.ctx());
+    let decimals = item.decimals();
+    receipt::lock_item(&config, &mut hub, INV, item, &clock, scenario.ctx());
+    let ctx = scenario.ctx();
+    let receipt = vault::mint(&config, &mut collection, ore_key(), quantity, decimals, ctx);
+    transfer::public_transfer(receipt, PLAYER);
+    clock.destroy_for_testing();
+    ts::return_to_sender(scenario, cap);
+    ts::return_shared(ship);
+    ts::return_shared(hub);
+    ts::return_shared(collection);
+    ts::return_shared(config);
+}
+
+/// STRANGER records ORE's decimals from the world's record.
+fun record_ore_decimals(scenario: &mut ts::Scenario) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let config = ts::take_shared<VaultConfig>(scenario);
+    let mut collection = ts::take_shared<Collection>(scenario);
+    let ore = take_variant(scenario, ore_key());
+    receipt::record_decimals(&registry, &config, &mut collection, &ore);
+    ts::return_immutable(ore);
+    ts::return_shared(collection);
+    ts::return_shared(config);
+    ts::return_shared(registry);
 }
 
 /// STRANGER switches on Inventory `inventory_id`, which backs the vault.
@@ -634,17 +889,23 @@ fun receipts_redeem_from_every_inventory() {
     // 36 receipts, 6 of them in INV: solvent only if both are counted.
     assert_lens(&mut scenario, hub_id, 6, 30);
 
-    // INV2 alone can pay 10, so INV is left as it is.
-    check_out(&mut scenario, hub_id, ship_id, 10);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[10]);
     assert_lens(&mut scenario, hub_id, 6, 20);
-    // Neither can pay 22: one receipt, one event, items from both.
-    check_out(&mut scenario, hub_id, ship_id, 22);
+    // One receipt, one event, items from both.
+    check_out_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, LENS_ASSET],
+        vector[INV, INV2],
+        vector[6, 16],
+    );
     let redeemed = event::events_by_type<receipt::ReceiptRedeemedEvent>();
     assert!(redeemed.length() == 1);
     let (_, _, _, quantity, amount, _, _) = receipt::redeemed_fields(&redeemed[0]);
     assert!(quantity == 22 && amount == 22);
     assert_lens(&mut scenario, hub_id, 0, 4);
-    check_out(&mut scenario, hub_id, ship_id, 4);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[4]);
     assert_lens(&mut scenario, hub_id, 0, 0);
     assert_ship(&mut scenario, ship_id, lens_key(), 100);
     scenario.end();
@@ -720,111 +981,434 @@ fun add_inventory_twice_aborts() {
     abort
 }
 
-// === Automatic placement ===
+// === Routing ===
 
-/// Cargo that does not fit in the first Inventory goes on in the next, under one
-/// receipt and one event.
+/// Every row goes where it says, and each asset gets one receipt for all its
+/// rows, in the order the assets first appear.
 #[test]
-fun check_in_overflows_into_the_next_inventory() {
+fun check_in_batch_puts_each_row_where_it_says() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
-    check_in(&mut scenario, hub_id, ship_id, 20);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, ORE_ASSET, LENS_ASSET],
+        vector[INV, INV2, INV2],
+        vector[10, KG, 20],
+    );
     let minted = event::events_by_type<receipt::ReceiptMintedEvent>();
-    assert!(minted.length() == 1);
-    let (balance_id, _, _, quantity, amount, _, _) = receipt::minted_fields(&minted[0]);
-    assert!(quantity == 20 && amount == 20);
-    assert_lens(&mut scenario, hub_id, CAPACITY / 2, 15);
-    assert_ship(&mut scenario, ship_id, lens_key(), 80);
+    assert!(minted.length() == 2);
+    let (lens_id, lens_asset, _, lens_quantity, _, _, _) = receipt::minted_fields(&minted[0]);
+    let (ore_id, ore_asset, _, ore_quantity, ore_amount, _, _) = receipt::minted_fields(&minted[1]);
+    assert!(lens_asset == LENS_ASSET && lens_quantity == 30);
+    assert!(ore_asset == ORE_ASSET && ore_quantity == KG && ore_amount == KG / ORE_UNIT);
+    assert_lens(&mut scenario, hub_id, 10, 20);
+    assert_ore(&mut scenario, hub_id, 0, KG);
+    assert_ship(&mut scenario, ship_id, lens_key(), 70);
     ts::next_tx(&mut scenario, PLAYER);
-    assert!(ts::most_recent_id_for_sender<Balance>(&scenario) == option::some(balance_id));
-
-    // INV is full, so INV2 takes the next lot whole.
-    check_in(&mut scenario, hub_id, ship_id, 30);
-    assert_lens(&mut scenario, hub_id, CAPACITY / 2, 45);
+    let lens = ts::take_from_sender_by_id<Balance>(&scenario, lens_id);
+    let ore = ts::take_from_sender_by_id<Balance>(&scenario, ore_id);
+    assert!(lens.value() == 30 && ore.value() == KG / ORE_UNIT);
+    ts::return_to_sender(&scenario, lens);
+    ts::return_to_sender(&scenario, ore);
     scenario.end();
 }
 
-/// INV has room for 0.012 kg. Filling it with 0.021 kg to place would leave
-/// 0.009 kg, which the world does not move: INV gets 0.011 kg instead.
+/// Rows can come from several of the ship's Inventories and go to several of its
+/// Inventories on the way out.
 #[test]
-fun check_in_splits_mass_into_parts_the_world_moves() {
+fun batches_route_the_ship_side_too() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 12);
-    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, 21 * GRAM);
-    assert_ore(&mut scenario, hub_id, 11 * GRAM, 10 * GRAM);
-    // Too little for two parts: INV2 has room for all of it.
-    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, 15 * GRAM);
-    assert_ore(&mut scenario, hub_id, 11 * GRAM, 25 * GRAM);
+    let (hub_id, ship_id) = world(&mut scenario);
+    ship_inv2_with_lens(&mut scenario, ship_id, 40);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in_routed(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, LENS_ASSET],
+        vector[INV, INV2],
+        vector[INV2, INV2],
+        vector[10, 30],
+    );
+    assert_lens(&mut scenario, hub_id, 0, 40);
+    assert_ship_inv(&mut scenario, ship_id, INV, lens_key(), 50);
+    assert_ship_inv(&mut scenario, ship_id, INV2, lens_key(), 10);
+
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = take_receipt(&scenario, LENS_ASSET);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[receipt],
+        vector[LENS_ASSET, LENS_ASSET],
+        vector[INV2, INV2],
+        vector[INV, INV2],
+        vector[15, 25],
+    );
+    assert_lens(&mut scenario, hub_id, 0, 0);
+    assert_ship_inv(&mut scenario, ship_id, INV, lens_key(), 65);
+    assert_ship_inv(&mut scenario, ship_id, INV2, lens_key(), 35);
     scenario.end();
 }
 
-#[test, expected_failure(abort_code = receipt::ENoRoom)]
-fun check_in_aborts_when_the_vault_is_full() {
+/// Several items in one check-out, with no `Variant`: one event per receipt.
+#[test]
+fun check_out_batch_redeems_several_items() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
-    switch_off(&mut scenario, hub_id, INV2);
-    check_in(&mut scenario, hub_id, ship_id, 6);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, ORE_ASSET, ORE_ASSET],
+        vector[INV, INV, INV2],
+        vector[10, KG, KG / 2],
+    );
+    check_out_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[ORE_ASSET, LENS_ASSET, ORE_ASSET],
+        vector[INV2, INV, INV],
+        vector[KG / 2, 10, KG / 4],
+    );
+    assert!(event::events_by_type<receipt::ReceiptRedeemedEvent>().length() == 2);
+    assert_lens(&mut scenario, hub_id, 0, 0);
+    assert_ore(&mut scenario, hub_id, 3 * KG / 4, 0);
+    assert_ship(&mut scenario, ship_id, lens_key(), 100);
+    assert_ship(&mut scenario, ship_id, ore_key(), KG / 2 + 3 * KG / 4);
+    scenario.end();
+}
+
+/// The same Inventory in several rows is still one request, and fine.
+#[test]
+fun rows_may_repeat_an_inventory_and_an_item() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, LENS_ASSET, LENS_ASSET],
+        vector[INV, INV, INV],
+        vector[3, 4, 5],
+    );
+    assert!(event::events_by_type<receipt::ReceiptMintedEvent>().length() == 1);
+    check_out_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[LENS_ASSET, LENS_ASSET],
+        vector[INV, INV],
+        vector[6, 6],
+    );
+    assert_ship(&mut scenario, ship_id, lens_key(), 100);
+    scenario.end();
+}
+
+#[test, expected_failure(abort_code = batch::ELengthMismatch)]
+fun rows_need_every_column() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV, INV], vector[3]);
     abort
 }
 
-/// An `Item` in hand is not split: it goes to the first Inventory that fits it.
-#[test]
-fun one_item_goes_where_all_of_it_fits() {
+#[test, expected_failure(abort_code = batch::EEmptyBatch)]
+fun a_batch_needs_a_row() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
-    deposit_one_item(&mut scenario, hub_id, ship_id, 6);
-    assert_lens(&mut scenario, hub_id, CAPACITY / 2 - 5, 6);
-    deposit_one_item(&mut scenario, hub_id, ship_id, 5);
-    assert_lens(&mut scenario, hub_id, CAPACITY / 2, 6);
-    scenario.end();
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[], vector[], vector[]);
+    abort
 }
 
-/// An Inventory without power does not get in the way of the others.
-#[test]
-fun offline_inventories_are_passed_over() {
+#[test, expected_failure(abort_code = batch::ELengthMismatch)]
+fun check_out_rows_need_every_column() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = take_receipt(&scenario, LENS_ASSET);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[receipt],
+        vector[LENS_ASSET],
+        vector[INV],
+        vector[INV, INV],
+        vector[10],
+    );
+    abort
+}
+
+/// The rows must take what the receipts claim: not less...
+#[test, expected_failure(abort_code = receipt::EWrongTotal)]
+fun check_out_must_take_all_the_receipts_claim() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = take_receipt(&scenario, LENS_ASSET);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[receipt],
+        vector[LENS_ASSET],
+        vector[INV],
+        vector[INV],
+        vector[9],
+    );
+    abort
+}
+
+/// ...nor more...
+#[test, expected_failure(abort_code = receipt::EWrongTotal)]
+fun check_out_cannot_take_more_than_the_receipts_claim() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = take_receipt(&scenario, LENS_ASSET);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[receipt],
+        vector[LENS_ASSET, LENS_ASSET],
+        vector[INV, INV],
+        vector[INV, INV],
+        vector[10, 1],
+    );
+    abort
+}
+
+/// ...nor an item no receipt is for.
+#[test, expected_failure(abort_code = receipt::EWrongTotal)]
+fun check_out_cannot_take_an_item_it_has_no_receipt_for() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
+    ts::next_tx(&mut scenario, PLAYER);
+    let receipt = take_receipt(&scenario, LENS_ASSET);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[receipt],
+        vector[LENS_ASSET, ORE_ASSET],
+        vector[INV, INV],
+        vector[INV, INV],
+        vector[10, KG],
+    );
+    abort
+}
+
+#[test, expected_failure(abort_code = receipt::EWrongTotal)]
+fun check_out_needs_a_receipt() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    check_out_with(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[],
+        vector[LENS_ASSET],
+        vector[INV],
+        vector[INV],
+        vector[10],
+    );
+    abort
+}
+
+/// An Inventory the vault has not enabled takes no deposit...
+#[test, expected_failure(abort_code = receipt::EDepositsNotEnabled)]
+fun check_in_batch_refuses_an_inventory_not_added() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    install_inv2(&mut scenario, hub_id);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
+    abort
+}
+
+/// ...and pays no receipt.
+#[test, expected_failure(abort_code = receipt::ERedeemNotEnabled)]
+fun check_out_batch_refuses_an_inventory_not_added() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    install_inv2(&mut scenario, hub_id);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
+    abort
+}
+
+/// The world enforces room...
+#[test, expected_failure(abort_code = inv::EOverCapacity)]
+fun check_in_batch_aborts_in_the_world_when_full() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV], vector[6]);
+    abort
+}
+
+/// ...power...
+#[test, expected_failure(abort_code = grid_load::ENoGrant)]
+fun check_in_batch_aborts_in_the_world_when_offline() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     install_inv2(&mut scenario, hub_id);
     create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 10);
-    burn_receipt(&mut scenario);
-    switch_off(&mut scenario, hub_id, INV);
-    check_in(&mut scenario, hub_id, ship_id, 8);
-    assert_lens(&mut scenario, hub_id, 10, 8);
-    check_out(&mut scenario, hub_id, ship_id, 3);
-    assert_lens(&mut scenario, hub_id, 10, 5);
-    scenario.end();
-}
-
-/// The grid gives an elastic Inventory what is left, here less than its draw. The
-/// world calls it online but moves nothing in or out, so it is no choice either.
-#[test, expected_failure(abort_code = receipt::ENoRoom)]
-fun short_powered_inventories_are_passed_over() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    install_inv2_drawing(&mut scenario, hub_id, 100 * DRAW, power_grid::elastic());
-    create_vault(&mut scenario, hub_id);
-    fill_inv(&mut scenario, hub_id, ship_id, 10);
-    check_in(&mut scenario, hub_id, ship_id, 5);
-    check_in(&mut scenario, hub_id, ship_id, 5);
+    switch_off(&mut scenario, hub_id, INV2);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
     abort
 }
 
-/// Stock in an offline Inventory still backs receipts, but cannot be paid now.
-#[test, expected_failure(abort_code = receipt::ENotEnoughStock)]
-fun offline_stock_cannot_be_redeemed() {
+/// ...stock...
+#[test, expected_failure(abort_code = item::EInsufficientQuantity)]
+fun check_out_batch_aborts_in_the_world_without_the_stock() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
     install_inv2(&mut scenario, hub_id);
     create_vault(&mut scenario, hub_id);
     check_in(&mut scenario, hub_id, ship_id, 10);
     shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 4);
-    switch_off(&mut scenario, hub_id, INV2);
-    check_out(&mut scenario, hub_id, ship_id, 7);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
     abort
 }
 
-/// With nothing online, the world's own error says what is wrong.
+/// ...and its 0.01 kg minimum, for what moves and for what stays.
+#[test, expected_failure(abort_code = item::EBelowMinimum)]
+fun check_in_batch_moves_no_part_under_0_01_kg() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[5 * GRAM]);
+    abort
+}
+
+#[test, expected_failure(abort_code = item::ERemainderBelowMinimum)]
+fun check_out_batch_leaves_no_stack_under_0_01_kg() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
+    check_out_rows(
+        &mut scenario,
+        hub_id,
+        ship_id,
+        vector[ORE_ASSET, ORE_ASSET],
+        vector[INV, INV2],
+        vector[10 * GRAM, 10 * GRAM],
+    );
+    abort
+}
+
+/// Another vault's entity has actions of the same names: the batch refuses it.
+#[test, expected_failure(abort_code = receipt::EWrongEntity)]
+fun check_in_batch_refuses_another_entity() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    let other_id = build_creation(&mut scenario, 8, STRANGER);
+    check_in_rows(&mut scenario, other_id, ship_id, vector[LENS_ASSET], vector[INV], vector[5]);
+    abort
+}
+
+/// So does a single deposit into the primary Inventory.
+#[test, expected_failure(abort_code = receipt::EWrongEntity)]
+fun check_in_refuses_another_entity() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    let other_id = build_creation(&mut scenario, 8, STRANGER);
+    check_in(&mut scenario, other_id, ship_id, 5);
+    abort
+}
+
+// === Version 1 calls: the primary Inventory only ===
+
+/// `check_in` fills the primary Inventory and goes nowhere else.
+#[test, expected_failure(abort_code = inv::EOverCapacity)]
+fun check_in_uses_the_primary_inventory_only() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
+    check_in(&mut scenario, hub_id, ship_id, 6);
+    abort
+}
+
+#[test, expected_failure(abort_code = inv::EOverCapacity)]
+fun deposit_for_receipt_uses_the_primary_inventory_only() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = nearly_full_vault(&mut scenario, 10);
+    deposit_one_item(&mut scenario, hub_id, ship_id, 6);
+    abort
+}
+
+/// `check_out` pays from the primary Inventory only...
+#[test, expected_failure(abort_code = item::EInsufficientQuantity)]
+fun check_out_uses_the_primary_inventory_only() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 6);
+    check_out(&mut scenario, hub_id, ship_id, 5);
+    abort
+}
+
+#[test, expected_failure(abort_code = item::EInsufficientQuantity)]
+fun redeem_receipt_uses_the_primary_inventory_only() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 6);
+    redeem_one_item(&mut scenario, hub_id, ship_id, 5);
+    abort
+}
+
+/// ...which is all it needs while the stock is there.
+#[test]
+fun version_1_calls_work_on_the_primary_inventory() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    install_inv2(&mut scenario, hub_id);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    deposit_one_item(&mut scenario, hub_id, ship_id, 5);
+    check_out(&mut scenario, hub_id, ship_id, 5);
+    redeem_one_item(&mut scenario, hub_id, ship_id, 4);
+    assert_lens(&mut scenario, hub_id, 6, 0);
+    scenario.end();
+}
+
+/// Without power, the world's own error says what is wrong.
 #[test, expected_failure(abort_code = grid_load::ENoGrant)]
 fun check_in_without_power_aborts_in_the_world() {
     let mut scenario = ts::begin(ADMIN);
@@ -835,75 +1419,237 @@ fun check_in_without_power_aborts_in_the_world() {
     abort
 }
 
-/// 1 kg in each, 1.005 kg to pay: draining INV would leave 0.005 kg due, so it
-/// keeps 0.01 kg. This does not need deposits open.
+// === Item decimals ===
+
+/// A deposit records its item's decimals; burning the last receipt deletes the
+/// record, and the next deposit records them again.
 #[test]
-fun check_out_leaves_and_takes_only_what_the_world_moves() {
+fun deposits_record_item_decimals_until_the_last_receipt_burns() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    assert!(recorded(&mut scenario, ORE_ASSET).is_none());
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    assert!(recorded(&mut scenario, ORE_ASSET) == option::some(9));
+    assert!(recorded(&mut scenario, LENS_ASSET) == option::some(0));
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[KG]);
+    assert!(recorded(&mut scenario, ORE_ASSET).is_none());
+    assert!(recorded(&mut scenario, LENS_ASSET) == option::some(0));
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[KG / 2]);
+    assert!(recorded(&mut scenario, ORE_ASSET) == option::some(9));
+    scenario.end();
+}
+
+/// Receipts version 1 minted have no record, so a batch cannot pay them...
+#[test, expected_failure(abort_code = vault::EDecimalsNotRecorded)]
+fun receipts_without_a_record_need_one_first() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    deposit_ore_as_version_1(&mut scenario, hub_id, ship_id, KG);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[KG]);
+    abort
+}
+
+/// ...until anyone records them from the world's record.
+#[test]
+fun anyone_can_record_decimals_from_the_variant() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    deposit_ore_as_version_1(&mut scenario, hub_id, ship_id, KG);
+    record_ore_decimals(&mut scenario);
+    assert!(recorded(&mut scenario, ORE_ASSET) == option::some(9));
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[KG]);
+    assert_ship(&mut scenario, ship_id, ore_key(), 2 * KG);
+    scenario.end();
+}
+
+/// A later deposit records them too, from its `Item`.
+#[test]
+fun a_new_deposit_records_decimals_for_older_receipts() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    deposit_ore_as_version_1(&mut scenario, hub_id, ship_id, KG);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 2);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[ORE_ASSET], vector[INV], vector[KG / 2]);
+    scenario.end();
+}
+
+/// Recording again changes nothing.
+#[test]
+fun recording_decimals_twice_is_harmless() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
+    record_ore_decimals(&mut scenario);
+    record_ore_decimals(&mut scenario);
+    assert!(recorded(&mut scenario, ORE_ASSET) == option::some(9));
+    scenario.end();
+}
+
+/// A record is never overwritten with other decimals.
+#[test, expected_failure(abort_code = vault::EDecimalsMismatch)]
+fun a_record_cannot_change() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG);
+    ts::next_tx(&mut scenario, STRANGER);
+    let config = ts::take_shared<VaultConfig>(&scenario);
+    let mut collection = ts::take_shared<Collection>(&scenario);
+    vault::record_decimals(&config, &mut collection, ORE_ASSET, 0);
+    abort
+}
+
+/// Nothing to record without receipts out.
+#[test, expected_failure(abort_code = receipt::ENoReceipts)]
+fun record_decimals_needs_receipts_out() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, KG);
+    create_vault(&mut scenario, hub_id);
+    record_ore_decimals(&mut scenario);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_records_no_decimals() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    stock_ship_ore(&mut scenario, ship_id, 2 * KG);
+    create_vault(&mut scenario, hub_id);
+    deposit_ore_as_version_1(&mut scenario, hub_id, ship_id, KG);
+    retire_this_version(&mut scenario);
+    record_ore_decimals(&mut scenario);
+    abort
+}
+
+// === Moving stock ===
+
+/// Two stacks of 0.015 kg cannot pay 0.02 kg between them; joined, one can.
+/// Anyone may join them, and receipts do not change.
+#[test]
+fun anyone_can_join_small_stacks() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[15 * GRAM]);
+    assert!(event::events_by_type<custody::StockMovedEvent>().length() == 1);
+    assert_ore(&mut scenario, hub_id, 30 * GRAM, 0);
+    let (assets, invs) = (vector[ORE_ASSET], vector[INV]);
+    check_out_rows(&mut scenario, hub_id, ship_id, assets, invs, vector[20 * GRAM]);
+    assert_ore(&mut scenario, hub_id, 10 * GRAM, 0);
+    scenario.end();
+}
+
+/// Several items move under one request each way.
+#[test]
+fun move_stock_moves_several_items() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = ore_in_both(&mut scenario, KG, KG);
-    set_deposits(&mut scenario, hub_id, false);
-    check_out(&mut scenario, hub_id, ship_id, 10_050);
-    assert_ore(&mut scenario, hub_id, 10 * GRAM, 985 * GRAM);
-    assert_ship(&mut scenario, ship_id, ore_key(), KG + 1_005 * GRAM);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    move_stock(&mut scenario, hub_id, INV, INV2, vector[ORE_ASSET, LENS_ASSET], vector[KG, 4]);
+    assert_ore(&mut scenario, hub_id, 0, 2 * KG);
+    assert_lens(&mut scenario, hub_id, 6, 4);
     scenario.end();
 }
 
-/// Two stacks of 0.015 kg cannot pay 0.02 kg separately, so they are combined.
-#[test]
-fun check_out_combines_stacks_too_small_to_pay() {
+#[test, expected_failure(abort_code = custody::ESameInventory)]
+fun move_stock_needs_two_inventories() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
-    check_out(&mut scenario, hub_id, ship_id, 200);
-    assert_ore(&mut scenario, hub_id, 10 * GRAM, 0);
-    check_out(&mut scenario, hub_id, ship_id, 100);
-    assert_ore(&mut scenario, hub_id, 0, 0);
-    assert_ship(&mut scenario, ship_id, ore_key(), 3 * KG);
-    scenario.end();
-}
-
-/// Combining is a deposit, which a closed vault does not take. All of it still redeems.
-#[test, expected_failure(abort_code = receipt::ECannotCombine)]
-fun closed_vault_cannot_combine_stacks() {
-    let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
-    set_deposits(&mut scenario, hub_id, false);
-    check_out(&mut scenario, hub_id, ship_id, 200);
+    let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
+    move_stock(&mut scenario, hub_id, INV, INV, vector[ORE_ASSET], vector[KG]);
     abort
 }
 
-/// What is left over all Inventories counts, not over each.
-#[test, expected_failure(abort_code = receipt::EMinimumAmount)]
-fun check_out_cannot_leave_dust_in_the_vault() {
+/// The destination must take deposits: nothing moves while they are closed.
+#[test, expected_failure(abort_code = receipt::EDepositsNotEnabled)]
+fun move_stock_waits_for_open_deposits() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
-    check_out(&mut scenario, hub_id, ship_id, 250);
+    let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
+    set_deposits(&mut scenario, hub_id, false);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[KG]);
     abort
 }
 
-#[test]
-fun one_item_comes_from_the_inventory_that_can_pay_it() {
+/// Nor into an Inventory that is offline.
+#[test, expected_failure(abort_code = grid_load::ENoGrant)]
+fun move_stock_refuses_an_offline_inventory() {
     let mut scenario = ts::begin(ADMIN);
-    let (hub_id, ship_id) = world(&mut scenario);
-    install_inv2(&mut scenario, hub_id);
-    create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 36);
-    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 30);
-    redeem_one_item(&mut scenario, hub_id, ship_id, 10);
-    assert_lens(&mut scenario, hub_id, 6, 20);
-    redeem_one_item(&mut scenario, hub_id, ship_id, 6);
-    assert_lens(&mut scenario, hub_id, 0, 20);
-    scenario.end();
+    let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
+    switch_off(&mut scenario, hub_id, INV2);
+    move_stock(&mut scenario, hub_id, INV, INV2, vector[ORE_ASSET], vector[KG]);
+    abort
 }
 
-#[test, expected_failure(abort_code = receipt::ENoSingleStack)]
-fun one_item_is_not_put_together_from_several_inventories() {
+/// Nor out of an Inventory the vault has not enabled.
+#[test, expected_failure(abort_code = receipt::ERedeemNotEnabled)]
+fun move_stock_refuses_an_inventory_not_added() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, ship_id) = world(&mut scenario);
-    install_inv2(&mut scenario, hub_id);
     create_vault(&mut scenario, hub_id);
-    check_in(&mut scenario, hub_id, ship_id, 36);
-    shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 30);
-    redeem_one_item(&mut scenario, hub_id, ship_id, 32);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    install_inv2(&mut scenario, hub_id);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[LENS_ASSET], vector[1]);
+    abort
+}
+
+/// The world's minimum applies to what stays.
+#[test, expected_failure(abort_code = item::ERemainderBelowMinimum)]
+fun move_stock_leaves_no_stack_under_0_01_kg() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[10 * GRAM]);
+    abort
+}
+
+/// Another vault's entity has actions of the same names, so move_stock checks
+/// it is this vault's.
+#[test, expected_failure(abort_code = receipt::EWrongEntity)]
+fun move_stock_refuses_another_entity() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    move_stock(&mut scenario, ship_id, INV, INV2, vector[LENS_ASSET], vector[1]);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_moves_no_stock() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
+    retire_this_version(&mut scenario);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[KG]);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_checks_in_no_batch() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    retire_this_version(&mut scenario);
+    check_in_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV], vector[5]);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_checks_out_no_batch() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    retire_this_version(&mut scenario);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV], vector[10]);
     abort
 }
 
@@ -956,7 +1702,7 @@ fun version_1_vault_gets_every_new_feature() {
     check_out(&mut scenario, hub_id, ship_id, 10);
     check_in(&mut scenario, hub_id, ship_id, 5);
     shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 5);
-    check_out(&mut scenario, hub_id, ship_id, 5);
+    check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
     scenario.end();
 }
 

@@ -9,10 +9,13 @@
 /// on exactly its amount: one unit is 0.0001 kg of a mass item or one unit item
 /// (see `vault`), and whoever holds it can redeem it.
 ///
-/// A receipt names an item, not an Inventory, and nobody picks one: deposits
-/// fill the entity's enabled Inventories in order and redemptions draw on as
-/// many as they need, passing over those that are offline. `port` moves cargo
-/// that way; the functions here handle a single `Item`, which is never split.
+/// A receipt names an item, not an Inventory: any of the vault's enabled
+/// Inventories pays it. The caller routes: `deposit_items` and `redeem_items`
+/// (and `port::check_in_batch` / `check_out_batch`) name an Inventory for every
+/// item, and move each Inventory's items under one world request. The world
+/// enforces room, stock, power and its 0.01 kg minimum on each part. The
+/// functions version 1 had, `deposit_for_receipt` and `redeem_receipt`, use the
+/// primary Inventory only.
 ///
 /// `create_vault` takes the entity's owner cap and, while it still holds it:
 /// - enables two owner actions per Inventory installed at that point, all of
@@ -48,11 +51,11 @@ use core::{
 };
 use inventory::{inventory::{Self, CargoIn, CargoOut, Inventory}, item::Item};
 use multicoin::multicoin::{Balance, Collection};
-use power::{grid_fuel::Refuel, grid_load, power_grid};
+use power::{grid_fuel::Refuel, grid_load};
 use std::{internal, string::{Self, String}};
-use sui::{clock::Clock, event, vec_map::{Self, VecMap}};
+use sui::{clock::Clock, event};
 use variant::variant::{Variant, VariantKey};
-use warehouse_receipts::{allocation, vault::{Self, OperatorCap, VaultConfig, VaultRegistry}};
+use warehouse_receipts::{batch, vault::{Self, OperatorCap, VaultConfig, VaultRegistry}};
 
 // === Errors ===
 
@@ -82,21 +85,14 @@ const EDepositsNotEnabled: vector<u8> = b"Vault does not take deposits into this
 #[error(code = 11)]
 const ERedeemNotEnabled: vector<u8> = b"Vault does not redeem from this Inventory";
 #[error(code = 12)]
-const ENoRoom: vector<u8> = b"The vault's online Inventories have no room for this amount";
-#[error(code = 13)]
-const ENotEnoughStock: vector<u8> = b"The vault's online Inventories hold less than the receipt claims";
-#[error(code = 14)]
-const EMinimumAmount: vector<u8> =
-    b"The world moves at least 0.01 kg and leaves none or at least 0.01 kg: join receipts";
-#[error(code = 15)]
-const ENoSingleStack: vector<u8> =
-    b"No single Inventory can pay this receipt: use port::check_out, or split it";
-#[error(code = 16)]
-const ECannotCombine: vector<u8> =
-    b"Stacks too small to pay this separately, and none can take the others now";
-#[error(code = 17)]
 const EShortOfItem: vector<u8> =
     b"The vault holds less of this item than its receipts claim, so it takes no deposit of it";
+#[error(code = 13)]
+const EWrongTotal: vector<u8> =
+    b"The rows must take exactly what the receipts claim, for every item and no other";
+#[error(code = 14)]
+const ENoReceipts: vector<u8> =
+    b"No receipt of this item is outstanding, so nothing needs its decimals";
 
 // === Constants ===
 
@@ -207,10 +203,9 @@ public fun pending_vault_config(self: &PendingVault): &VaultConfig { &self.confi
 
 public fun pending_vault_collection(self: &PendingVault): &Collection { &self.collection }
 
-/// Lock `item` in the first of the vault's Inventories with room for all of it,
-/// and mint a receipt for exactly its variant and quantity, in receipt units.
-/// `item` must come from an entity docked with the vault. An `Item` cannot be
-/// split: `port::check_in` spreads cargo over several Inventories.
+/// Lock `item` in the vault's primary Inventory and mint a receipt for exactly
+/// its variant and quantity, in receipt units. `item` must come from an entity
+/// docked with the vault. `deposit_items` puts items in the other Inventories.
 public fun deposit_for_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -220,17 +215,12 @@ public fun deposit_for_receipt(
     ctx: &mut TxContext,
 ): Balance {
     let (key, quantity, decimals) = (item.key(), item.quantity(), item.decimals());
-    let mut fits = deposit_inventories(config, entity, clock).filter!(
-        |id| room_for(entity, *id, key, item.unit_volume(), decimals) >= quantity,
-    );
-    assert!(!fits.is_empty(), ENoRoom);
-    lock_item(config, entity, fits.swap_remove(0), item, clock, ctx);
+    lock_item(config, entity, config.inventory_id(), item, clock, ctx);
     mint_receipt(config, collection, entity, key, quantity, decimals, ctx)
 }
 
 /// Burn `receipt` and free exactly the items it stands for as one `Item`, from
-/// the first of the vault's Inventories that can pay all of it. `port::check_out`
-/// also draws on several.
+/// the vault's primary Inventory. `redeem_items` pays from the others.
 /// `variant` is the world's frozen record of the receipt's item variant (its
 /// address is `variant::derive_id(registry, key)`); it gives the item decimals
 /// that convert receipt units back to base units. The caller must deposit the
@@ -238,7 +228,7 @@ public fun deposit_for_receipt(
 ///
 /// The world moves no less than 0.01 kg (100 units) of a mass item and leaves no
 /// smaller stack: a receipt under that, or one that would leave less than that
-/// in the vault, aborts with `EMinimumAmount`. Join receipts first.
+/// in the Inventory, aborts there. Join receipts first.
 public fun redeem_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -249,14 +239,150 @@ public fun redeem_receipt(
     ctx: &mut TxContext,
 ): Item {
     let (key, quantity) = burn_receipt(config, collection, entity, receipt, variant, ctx);
-    let ids = redeem_inventories(config, entity, clock);
-    let min = vault::smallest_move(variant.decimals());
-    assert_payable(entity, &ids, key, quantity, min);
-    let mut payers = ids.filter!(
-        |id| allocation::can_pay(inventory::balance_of(entity, *id, key), quantity, min),
-    );
-    assert!(!payers.is_empty(), ENoSingleStack);
-    free_item(config, entity, payers.swap_remove(0), key, quantity, clock, ctx)
+    free_item(config, entity, config.inventory_id(), key, quantity, clock, ctx)
+}
+
+/// Lock `items[i]` in Inventory `inventory_ids[i]` of the vault, and mint one
+/// receipt per item variant for what was locked of it, in the order the
+/// variants first appear. Each Inventory's items go in under one world request.
+/// Every item must come from an entity docked with the vault; every Inventory
+/// must take deposits, be online and have room.
+public fun deposit_items(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    collection: &mut Collection,
+    entity: &mut Entity,
+    items: vector<Item>,
+    inventory_ids: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): vector<Balance> {
+    registry.assert_current();
+    batch::assert_rows(vector[items.length(), inventory_ids.length()]);
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let mut keys = vector[];
+    let mut totals = vector[];
+    let mut decimals = vector[];
+    items.do_ref!(|item| {
+        let (found, index) = keys.index_of(&item.key());
+        if (found) *&mut totals[index] = totals[index] + item.quantity()
+        else {
+            keys.push_back(item.key());
+            totals.push_back(item.quantity());
+            decimals.push_back(item.decimals());
+        }
+    });
+
+    let mut slots = batch::slots(items.length());
+    batch::scatter(&mut slots, &vector::tabulate!(items.length(), |row| row), items);
+    let (ids, rows) = batch::group(&inventory_ids);
+    ids.zip_do!(rows, |id, rows| {
+        let items = batch::take(&mut slots, &rows);
+        lock_items(config, entity, id, items, clock, ctx);
+    });
+    batch::destroy_empty(slots);
+
+    let enabled = enabled_inventories(config, entity);
+    let mut receipts = vector[];
+    keys.length().do!(|i| receipts.push_back(mint_checked(
+        config,
+        collection,
+        entity,
+        &enabled,
+        keys[i],
+        totals[i],
+        decimals[i],
+        ctx,
+    )));
+    receipts
+}
+
+/// Burn `receipts` and free what they claim as `Item`s, one per row: `quantities[i]`
+/// base units of receipt asset `asset_ids[i]` from Inventory `inventory_ids[i]`.
+/// The rows must add up to exactly what the receipts claim, per asset. Each
+/// Inventory's items come out under one world request; each must be online and
+/// hold its rows. Returns the items in row order. The caller must deposit them
+/// into entities docked with the vault in the same transaction.
+///
+/// Needs no `Variant`: the item decimals come from the record made on deposit
+/// (`vault::recorded_decimals`). Receipts minted by version 1 may need
+/// `record_decimals` first.
+public fun redeem_items(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    collection: &mut Collection,
+    entity: &mut Entity,
+    receipts: vector<Balance>,
+    asset_ids: vector<u64>,
+    inventory_ids: vector<u64>,
+    quantities: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): vector<Item> {
+    registry.assert_current();
+    batch::assert_rows(vector[asset_ids.length(), inventory_ids.length(), quantities.length()]);
+    assert!(!receipts.is_empty(), EWrongTotal);
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let mut assets = vector[];
+    let mut owed = vector[];
+    receipts.do!(|receipt| {
+        let balance_id = object::id(&receipt);
+        let (key, quantity, amount, decimals) = vault::burn_recorded(
+            config,
+            collection,
+            receipt,
+            ctx,
+        );
+        emit_redeemed(config, entity, balance_id, key, quantity, amount, decimals, ctx);
+        let asset_id = vault::asset_id(&key);
+        let (found, index) = assets.index_of(&asset_id);
+        if (found) *&mut owed[index] = owed[index] + quantity
+        else {
+            assets.push_back(asset_id);
+            owed.push_back(quantity);
+        }
+    });
+    asset_ids.zip_do_ref!(&quantities, |asset_id, quantity| {
+        let (found, index) = assets.index_of(asset_id);
+        assert!(found && owed[index] >= *quantity, EWrongTotal);
+        *&mut owed[index] = owed[index] - *quantity;
+    });
+    owed.do!(|left| assert!(left == 0, EWrongTotal));
+
+    let keys = asset_ids.map_ref!(|asset_id| config.asset_key(*asset_id));
+    let mut slots = batch::slots(keys.length());
+    let (ids, rows) = batch::group(&inventory_ids);
+    ids.zip_do!(rows, |id, rows| {
+        let items = free_items(
+            config,
+            entity,
+            id,
+            batch::pick(&keys, &rows),
+            batch::pick(&quantities, &rows),
+            clock,
+            ctx,
+        );
+        batch::scatter(&mut slots, &rows, items);
+    });
+    batch::collect(slots)
+}
+
+/// Record the item decimals of `variant`'s receipts, so that `redeem_items` can
+/// pay them. Only receipts version 1 minted, with none minted since, lack it.
+/// Anyone may call it: the decimals come from the world's frozen record.
+public fun record_decimals(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    collection: &mut Collection,
+    variant: &Variant,
+) {
+    registry.assert_current();
+    assert!(object::id(collection) == config.collection_id(), EWrongCollection);
+    let key = variant.key();
+    assert!(key.tenant() == config.tenant(), EWrongTenant);
+    let asset_id = vault::asset_id(&key);
+    assert!(vault::total_supply(collection, asset_id) > 0, ENoReceipts);
+    vault::record_decimals(config, collection, asset_id, variant.decimals());
 }
 
 // === View Functions ===
@@ -422,27 +548,6 @@ public(package) fun emit_inventory_enabled(
     });
 }
 
-/// How to spread `item` over the vault's Inventories: base units by Inventory,
-/// filling them in order. The caller moves each part with `lock_item`, then
-/// calls `mint_receipt` for the total.
-public(package) fun plan_deposit(
-    config: &VaultConfig,
-    entity: &Entity,
-    item: &Item,
-    clock: &Clock,
-): VecMap<u64, u64> {
-    let ids = deposit_inventories(config, entity, clock);
-    let rooms = ids.map_ref!(
-        |id| room_for(entity, *id, item.key(), item.unit_volume(), item.decimals()),
-    );
-    let min = vault::smallest_move(item.decimals());
-    let parts = allocation::place(&rooms, item.quantity(), min);
-    assert!(parts.is_some(), ENoRoom);
-    let mut plan = vec_map::empty();
-    ids.zip_do!(parts.destroy_some(), |id, part| if (part > 0) plan.insert(id, part));
-    plan
-}
-
 /// Mint the receipt for `quantity` base units the caller just locked in the vault.
 ///
 /// Aborts unless the vault covered the receipts already out for the item before
@@ -458,12 +563,28 @@ public(package) fun mint_receipt(
     decimals: u8,
     ctx: &mut TxContext,
 ): Balance {
+    let enabled = enabled_inventories(config, entity);
+    mint_checked(config, collection, entity, &enabled, key, quantity, decimals, ctx)
+}
+
+/// `mint_receipt` over the vault's `enabled` Inventories, already listed.
+fun mint_checked(
+    config: &VaultConfig,
+    collection: &mut Collection,
+    entity: &Entity,
+    enabled: &vector<u64>,
+    key: VariantKey,
+    quantity: u64,
+    decimals: u8,
+    ctx: &mut TxContext,
+): Balance {
+    let asset_id = vault::asset_id(&key);
     let unit = vault::unit_for_decimals(decimals) as u128;
-    let outstanding = vault::total_supply(collection, vault::asset_id(&key)) as u128;
-    assert!(
-        stock_of(config, entity, key) >= outstanding * unit + (quantity as u128),
-        EShortOfItem,
-    );
+    let outstanding = vault::total_supply(collection, asset_id) as u128;
+    let mut held = 0u128;
+    enabled.do_ref!(|id| held = held + (inventory::balance_of(entity, *id, key) as u128));
+    assert!(held >= outstanding * unit + (quantity as u128), EShortOfItem);
+    vault::record_decimals(config, collection, asset_id, decimals);
     let receipt = vault::mint(config, collection, key, quantity, decimals, ctx);
     event::emit(ReceiptMintedEvent {
         entity_id: entity.id(),
@@ -479,33 +600,6 @@ public(package) fun mint_receipt(
     receipt
 }
 
-/// `redeem_receipt` from as many of the vault's Inventories as it takes.
-public(package) fun redeem_receipt_as_items(
-    config: &VaultConfig,
-    collection: &mut Collection,
-    entity: &mut Entity,
-    receipt: Balance,
-    variant: &Variant,
-    clock: &Clock,
-    ctx: &mut TxContext,
-): vector<Item> {
-    let (key, quantity) = burn_receipt(config, collection, entity, receipt, variant, ctx);
-    let ids = redeem_inventories(config, entity, clock);
-    let min = vault::smallest_move(variant.decimals());
-    assert_payable(entity, &ids, key, quantity, min);
-    let stocks = ids.map_ref!(|id| inventory::balance_of(entity, *id, key));
-    let (parts, unpaid) = allocation::draw(&stocks, quantity, min);
-    let mut items = vector[];
-    ids.zip_do_ref!(&parts, |id, part| if (*part > 0) {
-        items.push_back(free_item(config, entity, *id, key, *part, clock, ctx));
-    });
-    if (unpaid > 0) {
-        let id = combine_stacks(config, entity, &ids, variant, clock, ctx);
-        items.push_back(free_item(config, entity, id, key, unpaid, clock, ctx));
-    };
-    items
-}
-
 /// Deposit `item` as a receipt mint does. The caller mints for it, or got it
 /// from `free_item` in the same call.
 public(package) fun lock_item(
@@ -516,16 +610,23 @@ public(package) fun lock_item(
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    let name = deposit_action_for(config, inventory_id);
-    assert!(entity.has_owner_action(name), EDepositsNotEnabled);
-    let mut req = entity.interact(name, ctx);
-    pop_mint(&mut req);
+    let mut req = start_deposit(config, entity, inventory_id, ctx);
     inventory::deposit(entity, &mut req, item);
-    grid_load::assert_online(entity, &mut req, clock);
-    // `CargoIn` resolves to the vault's rule, `[Mint]`.
-    access::resolve(entity, &mut req);
-    pop_mint(&mut req);
-    entity.complete_request(req);
+    finish_deposit(entity, req, clock);
+}
+
+/// `lock_item` for several items, under one world request.
+public(package) fun lock_items(
+    config: &VaultConfig,
+    entity: &mut Entity,
+    inventory_id: u64,
+    items: vector<Item>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    let mut req = start_deposit(config, entity, inventory_id, ctx);
+    inventory::deposit_batch(entity, &mut req, items);
+    finish_deposit(entity, req, clock);
 }
 
 /// Withdraw as a redemption does. The caller has burned receipts for it, or
@@ -539,17 +640,26 @@ public(package) fun free_item(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Item {
-    let name = redeem_action_for(config, inventory_id);
-    assert!(entity.has_owner_action(name), ERedeemNotEnabled);
-    let mut req = entity.interact(name, ctx);
-    pop_redeem(&mut req);
+    let mut req = start_withdrawal(config, entity, inventory_id, ctx);
     let item = inventory::withdraw(entity, &mut req, key, quantity, ctx);
-    grid_load::assert_online(entity, &mut req, clock);
-    // `CargoOut` resolves to the vault's rule, `[Redeem]`.
-    access::resolve(entity, &mut req);
-    pop_redeem(&mut req);
-    entity.complete_request(req);
+    finish_withdrawal(entity, req, clock);
     item
+}
+
+/// `free_item` for several items, under one world request. Returns them in order.
+public(package) fun free_items(
+    config: &VaultConfig,
+    entity: &mut Entity,
+    inventory_id: u64,
+    keys: vector<VariantKey>,
+    quantities: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): vector<Item> {
+    let mut req = start_withdrawal(config, entity, inventory_id, ctx);
+    let items = inventory::withdraw_batch(entity, &mut req, keys, quantities, ctx);
+    finish_withdrawal(entity, req, clock);
+    items
 }
 
 /// Meet the owner requirement of `req` with `cap` and complete it.
@@ -608,6 +718,20 @@ fun burn_receipt(
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let balance_id = object::id(&receipt);
     let (key, quantity, amount) = vault::burn(config, collection, receipt, variant, ctx);
+    emit_redeemed(config, entity, balance_id, key, quantity, amount, variant.decimals(), ctx);
+    (key, quantity)
+}
+
+fun emit_redeemed(
+    config: &VaultConfig,
+    entity: &Entity,
+    balance_id: ID,
+    key: VariantKey,
+    quantity: u64,
+    amount: u64,
+    decimals: u8,
+    ctx: &TxContext,
+) {
     event::emit(ReceiptRedeemedEvent {
         entity_id: entity.id(),
         collection_id: config.collection_id(),
@@ -616,125 +740,56 @@ fun burn_receipt(
         key,
         quantity,
         amount,
-        receipt_decimals: vault::receipt_decimals_for(variant.decimals()),
+        receipt_decimals: vault::receipt_decimals_for(decimals),
         redeemer: ctx.sender(),
     });
-    (key, quantity)
 }
 
-/// The Inventories to deposit into, in the order to fill them.
-fun deposit_inventories(config: &VaultConfig, entity: &Entity, clock: &Clock): vector<u64> {
-    let ids = enabled_inventories(config, entity).filter!(
-        |id| entity.has_owner_action(deposit_action_for(config, *id)),
-    );
-    assert!(!ids.is_empty(), EDepositsNotEnabled);
-    usable_in_order(config, entity, ids, clock)
-}
-
-/// The Inventories to redeem from, in the order to draw on them.
-fun redeem_inventories(config: &VaultConfig, entity: &Entity, clock: &Clock): vector<u64> {
-    let ids = enabled_inventories(config, entity);
-    assert!(!ids.is_empty(), ERedeemNotEnabled);
-    usable_in_order(config, entity, ids, clock)
-}
-
-/// Those of `ids` that are online, the primary Inventory first: version 1 of this
-/// package uses no other. If none is online, all of them, so that the world's
-/// refusal says what is wrong with the power.
-fun usable_in_order(
-    config: &VaultConfig,
-    entity: &Entity,
-    mut ids: vector<u64>,
-    clock: &Clock,
-): vector<u64> {
-    // Nothing to choose, so skip the cost of working out who has power.
-    if (ids.length() == 1) return ids;
-    let (has_primary, index) = ids.index_of(&config.inventory_id());
-    if (has_primary) {
-        let primary = ids.remove(index);
-        ids.insert(primary, 0);
-    };
-    let grid = power_grid::projected_snapshot(entity, clock);
-    let modules = grid.snapshot_modules();
-    let online = ids.filter!(|id| modules.contains(id) && {
-        let state = modules[id].module_view_state();
-        // An elastic module reads as online on part of its draw; the world wants all of it.
-        modules[id].module_view_status() == power_grid::online_status()
-            && state.active_draw_at_last_settled() >= state.power_req()
-    });
-    if (online.is_empty()) ids else online
-}
-
-/// Base units of `key` that still fit in Inventory `inventory_id`, in whole
-/// receipt units. The world rounds the volume of a stack up, not of a deposit.
-fun room_for(
-    entity: &Entity,
-    inventory_id: u64,
-    key: VariantKey,
-    unit_volume: u64,
-    decimals: u8,
-): u64 {
-    let inventory = inventory::inventory(entity, inventory_id);
-    let held = inventory.items().balance(key);
-    let others = inventory.used() - inventory.items().volume_of(key);
-    if (others > inventory.capacity()) return 0;
-    let mut room = std::u64::max_value!() - held;
-    if (unit_volume > 0) {
-        let volume = (inventory.capacity() - others) as u128;
-        let stack = volume * std::u128::pow(10, decimals) / (unit_volume as u128);
-        if (stack <= (held as u128)) return 0;
-        room = (stack - (held as u128)).min(room as u128) as u64;
-    };
-    room - room % vault::unit_for_decimals(decimals)
-}
-
-/// Abort unless the world lets `quantity` leave the stacks of `key` in `ids`,
-/// taken together.
-fun assert_payable(
-    entity: &Entity,
-    ids: &vector<u64>,
-    key: VariantKey,
-    quantity: u64,
-    min: u64,
-) {
-    let mut held = 0u128;
-    ids.do_ref!(|id| held = held + (inventory::balance_of(entity, *id, key) as u128));
-    let quantity = quantity as u128;
-    assert!(held >= quantity, ENotEnoughStock);
-    assert!(
-        quantity >= (min as u128) && (held == quantity || held - quantity >= (min as u128)),
-        EMinimumAmount,
-    );
-}
-
-/// Move what `ids` hold of `variant` into one of them, and return which. Only
-/// for the few smallest amounts `allocation::draw` can leave unpaid.
-fun combine_stacks(
+/// Open a deposit into the vault's Inventory `inventory_id`, past its `Mint` marker.
+fun start_deposit(
     config: &VaultConfig,
     entity: &mut Entity,
-    ids: &vector<u64>,
-    variant: &Variant,
-    clock: &Clock,
+    inventory_id: u64,
     ctx: &mut TxContext,
-): u64 {
-    let key = variant.key();
-    let mut total = 0;
-    ids.do_ref!(|id| total = total + inventory::balance_of(entity, *id, key));
-    let mut targets = (*ids).filter!(|id| {
-        entity.has_owner_action(deposit_action_for(config, *id))
-            && room_for(entity, *id, key, variant.unit_volume(), variant.decimals())
-                >= total - inventory::balance_of(entity, *id, key)
-    });
-    assert!(!targets.is_empty(), ECannotCombine);
-    let target = targets.swap_remove(0);
-    ids.do_ref!(|id| {
-        let quantity = inventory::balance_of(entity, *id, key);
-        if (*id != target && quantity > 0) {
-            let item = free_item(config, entity, *id, key, quantity, clock, ctx);
-            lock_item(config, entity, target, item, clock, ctx);
-        }
-    });
-    target
+): Request {
+    // Another vault's entity has actions of the same names.
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let name = deposit_action_for(config, inventory_id);
+    assert!(entity.has_owner_action(name), EDepositsNotEnabled);
+    let mut req = entity.interact(name, ctx);
+    pop_mint(&mut req);
+    req
+}
+
+fun finish_deposit(entity: &mut Entity, mut req: Request, clock: &Clock) {
+    grid_load::assert_online(entity, &mut req, clock);
+    // `CargoIn` resolves to the vault's rule, `[Mint]`.
+    access::resolve(entity, &mut req);
+    pop_mint(&mut req);
+    entity.complete_request(req);
+}
+
+/// Open a withdrawal from the vault's Inventory `inventory_id`, past its `Redeem` marker.
+fun start_withdrawal(
+    config: &VaultConfig,
+    entity: &mut Entity,
+    inventory_id: u64,
+    ctx: &mut TxContext,
+): Request {
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let name = redeem_action_for(config, inventory_id);
+    assert!(entity.has_owner_action(name), ERedeemNotEnabled);
+    let mut req = entity.interact(name, ctx);
+    pop_redeem(&mut req);
+    req
+}
+
+fun finish_withdrawal(entity: &mut Entity, mut req: Request, clock: &Clock) {
+    grid_load::assert_online(entity, &mut req, clock);
+    // `CargoOut` resolves to the vault's rule, `[Redeem]`.
+    access::resolve(entity, &mut req);
+    pop_redeem(&mut req);
+    entity.complete_request(req);
 }
 
 fun enable(

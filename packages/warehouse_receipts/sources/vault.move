@@ -37,8 +37,11 @@
 /// callable (they mint, redeem and run upkeep, and nothing else).
 ///
 /// The config stores nothing per asset. A deposit reads the item's decimals
-/// from the `Item`; a redemption reads them from the item's world `Variant`,
-/// which is frozen, so they cannot drift between the two.
+/// from the `Item`, which the world copies from the item's frozen `Variant`, and
+/// records them on the receipt `Collection`, in multicoin's per-asset metadata
+/// (`record_decimals`). A batch redemption reads them back, so it needs no
+/// `Variant`. Multicoin deletes the record when the asset's supply reaches zero,
+/// and the next deposit records it again. A record is never overwritten.
 module warehouse_receipts::vault;
 
 use core::access_cap::{Self, AccessCap, ReturnReceipt};
@@ -70,6 +73,11 @@ const ENotReclaimed: vector<u8> = b"Vault still holds its entity's owner cap";
 #[error(code = 9)]
 const EVersionRetired: vector<u8> =
     b"This version of warehouse_receipts is retired: call the latest one";
+#[error(code = 10)]
+const EDecimalsNotRecorded: vector<u8> =
+    b"No item decimals recorded for this receipt asset: call receipt::record_decimals";
+#[error(code = 11)]
+const EDecimalsMismatch: vector<u8> = b"Item decimals differ from those recorded for this asset";
 
 // === Versions ===
 
@@ -82,8 +90,8 @@ const MAX_U32: u64 = 0xFFFF_FFFF;
 /// Decimals the game keeps (world `inventory::item`): finer base units move only
 /// in whole steps of 10^(decimals - 4).
 const GAME_DECIMALS: u8 = 4;
-/// Decimals of the smallest amount the world moves (`inventory::item`).
-const MIN_SPLIT_DECIMALS: u8 = 2;
+/// First byte of a decimals record in the collection's metadata: its format.
+const DECIMALS_RECORD: u8 = 1;
 
 // === Structs ===
 
@@ -121,8 +129,8 @@ public struct VaultConfig has key {
     id: UID,
     /// World entity the receipts are backed by; 0x0 while reclaimed.
     entity_id: ID,
-    /// The primary Inventory: deposits fill it first and redemptions try it
-    /// first. Every other enabled Inventory backs the receipts equally.
+    /// The primary Inventory: the only one version 1's calls use. Every enabled
+    /// Inventory backs the receipts equally; batch calls name theirs.
     inventory_id: u64,
     /// The entity's tenant; every receipt asset is a variant in it.
     tenant: String,
@@ -299,7 +307,64 @@ public fun retire_older_versions(registry: &mut VaultRegistry) {
     event::emit(VersionsRetiredEvent { min_version: VERSION });
 }
 
+/// Record that receipt `asset_id` is for an item with `decimals`, unless it is
+/// recorded already, in which case they must match. `decimals` must come from a
+/// world `Item` or `Variant` of the asset.
+public(package) fun record_decimals(
+    config: &VaultConfig,
+    collection: &mut Collection,
+    asset_id: u64,
+    decimals: u8,
+) {
+    if (multicoin::has_metadata(collection, asset_id)) {
+        assert!(config.recorded_decimals(collection, asset_id) == decimals, EDecimalsMismatch);
+    } else {
+        multicoin::set_metadata(
+            &config.collection_cap,
+            collection,
+            asset_id,
+            vector[DECIMALS_RECORD, decimals],
+        );
+    }
+}
+
+/// `burn` with the item decimals recorded for the receipt's asset, for a caller
+/// with no `Variant`. Returns `(key, quantity, amount, decimals)`.
+public(package) fun burn_recorded(
+    config: &VaultConfig,
+    collection: &mut Collection,
+    receipt: Balance,
+    ctx: &TxContext,
+): (VariantKey, u64, u64, u8) {
+    assert!(receipt.collection_id() == collection_id(config), EWrongCollection);
+    let asset_id = receipt.asset_id();
+    let key = asset_key(config, asset_id);
+    // Before burning: burning the last receipt deletes the record.
+    let decimals = config.recorded_decimals(collection, asset_id);
+    let unit = unit_for_decimals(decimals);
+    let amount = multicoin::burn(collection, receipt, ctx);
+    (key, amount * unit, amount, decimals)
+}
+
 // === View Functions ===
+
+/// Whether item decimals are recorded for receipt `asset_id`.
+public fun has_recorded_decimals(
+    config: &VaultConfig,
+    collection: &Collection,
+    asset_id: u64,
+): bool {
+    assert!(object::id(collection) == collection_id(config), EWrongCollection);
+    multicoin::has_metadata(collection, asset_id)
+}
+
+/// The item decimals recorded for receipt `asset_id`.
+public fun recorded_decimals(config: &VaultConfig, collection: &Collection, asset_id: u64): u8 {
+    assert!(config.has_recorded_decimals(collection, asset_id), EDecimalsNotRecorded);
+    let record = multicoin::get_metadata(collection, asset_id);
+    assert!(record.length() == 2 && record[0] == DECIMALS_RECORD, EDecimalsNotRecorded);
+    record[1]
+}
 
 /// The oldest package version whose functions still work. Version 1 has no
 /// version check, so 1 means every version works.
@@ -355,12 +420,6 @@ public fun total_supply(collection: &Collection, asset_id: u64): u64 {
 /// for mass items (10^5, 0.0001 kg), 1 for unit items.
 public fun unit_for_decimals(decimals: u8): u64 {
     if (decimals > GAME_DECIMALS) std::u64::pow(10, decimals - GAME_DECIMALS) else 1
-}
-
-/// The least the world moves of an item with `decimals`, and the smallest stack
-/// it leaves, in base units: 0.01 kg for mass items, 1 for unit items.
-public(package) fun smallest_move(decimals: u8): u64 {
-    if (decimals > MIN_SPLIT_DECIMALS) std::u64::pow(10, decimals - MIN_SPLIT_DECIMALS) else 1
 }
 
 /// Display decimals of a receipt for an item with `decimals`: 4 for mass items
