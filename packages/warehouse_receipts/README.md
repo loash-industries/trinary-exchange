@@ -137,6 +137,11 @@ app reads the stacks and the room on chain and chooses; a good choice keeps each
 item in as few Inventories as it can, since every stack is its own storage entry
 and a redemption pays per Inventory it touches.
 
+**Row order.** Every batch call in `port` takes its rows in the same order,
+whichever way the cargo moves: `asset_ids`, `ship_inventory_ids`,
+`hub_inventory_ids`, `quantities`. The Inventory ids are all `vector<u64>`, so
+swapped sides still build, and then fail on an Inventory the other side lacks.
+
 **Under the hood.** `port::check_in_batch` runs these steps in one transaction:
 
 1. It withdraws the rows from the ship as the ship's owner, one world request per
@@ -230,13 +235,15 @@ A refused redemption costs only gas. Burning and withdrawing happen in one
 transaction, so a receipt is never burned without its items coming out.
 
 **Under the hood.** `port::check_out_batch` takes receipts and one row per part:
-an item, a quantity in base units, the vault's Inventory it leaves and the ship's
-Inventory it enters. The rows must add up to exactly what the receipts claim, item
-by item. It burns the receipts, withdraws through the vault's `wr_redeem` actions,
-one world request per vault Inventory, and deposits into your ship as its owner,
-one request per ship Inventory. The withdrawals need a `Redeem` marker that only
-this package can supply. The world's `Item` object cannot be kept in a wallet, so
-it must land in an Inventory in the same transaction.
+an item, the ship's Inventory it enters, the vault's Inventory it leaves and a
+quantity in base units. That is the [row order](#deposit-items-and-get-a-receipt)
+of `check_in_batch`, ship before vault, though the cargo moves the other way. The
+rows must add up to exactly what the receipts claim, item by item. It burns the
+receipts, withdraws through the vault's `wr_redeem` actions, one world request
+per vault Inventory, and deposits into your ship as its owner, one request per
+ship Inventory. The withdrawals need a `Redeem` marker that only this package can
+supply. The world's `Item` object cannot be kept in a wallet, so it must land in
+an Inventory in the same transaction.
 
 **No `Variant` needed.** Converting receipt units to base units needs the item's
 decimals. The vault records them on its collection at deposit
@@ -338,8 +345,9 @@ that way. Version 1's `inventory_on` lacks that check and stays callable, so it
 can still overload the grid through the primary Inventory. A grid that wants
 more Firm power than it has stays off whatever `power_on` does: anyone may then
 `shed_inventory` an Inventory backing the vault, which aborts unless the grid is
-overloaded and the switch-off lowers its Firm load, then call `power_on`. The vault lends its own owner cap for these calls
-and takes it back before the call ends, so the caller never controls it.
+overloaded and the switch-off lowers its Firm load, then call `power_on`. The
+vault lends its own owner cap for these calls and takes it back before the call
+ends, so the caller never controls it.
 
 **One transaction, one signature.** Each call above borrows the owner cap
 through its own `Receiving` ticket, and a ticket works once per transaction. To
@@ -448,8 +456,9 @@ the items are still there. Whatever they hold backs the receipts again; items wi
 no receipt stay in the vault as surplus. An item the vault is short of takes no
 deposits until its stock covers its claims again, so new depositors never pay
 the old holders. An owner who means to make holders whole can
-[give the missing items](#give-items-to-a-vault) after resuming. A structure never gets a second vault, so
-an owner cannot leave short receipts behind and start afresh.
+[give the missing items](#give-items-to-a-vault) after resuming. A structure
+never gets a second vault, so an owner cannot leave short receipts behind and
+start afresh.
 
 ### Give up reclaiming for good
 
@@ -655,8 +664,9 @@ redeeming, `port` and the `upkeep` calls version 1 had (`power_on`,
 `generator_on`, `fuel_bay_on`, `inventory_on`, `set_power_grid`,
 `follow_manifest_for_power`). Their code in every version stays callable, so a
 retired version still mints and redeems, and version 1's `inventory_on` still
-switches the primary Inventory on without checking the grid can carry it. A fix in one of them is optional for
-callers, and a later version cannot remove what they allow.
+switches the primary Inventory on without checking the grid can carry it. A fix
+in one of them is optional for callers, and a later version cannot remove what
+they allow.
 
 **For app builders:** call these functions through the latest package id, and
 pass the shared `VaultRegistry`, the one `create_vault` takes.
@@ -690,6 +700,9 @@ The error a user is most likely to meet, and what to do about it.
 | `upkeep::EWouldOverload` | The online generators cannot carry the Inventory being switched on | Bring more generators or fuel online first |
 | `upkeep::ENotOverloaded` | `shed_inventory` on a grid that carries its load, or on an Inventory whose switch-off would not lighten it | Nothing to shed. Call `power_on` if the grid is off |
 | `upkeep::EWrongSession` | A session call, or `close_session`, given another vault's `VaultConfig` | Pass the vault the session was opened on |
+| `upkeep::EInventoryNotEnabled` | `enabled_inventory_on` or `shed_inventory` named an Inventory that does not back the vault | Name one of `receipt::enabled_inventories`, or `add_inventory` first |
+| `receipt::ENoReceipts` | `record_decimals` for an item with no receipt outstanding | Nothing to record: the next deposit records it |
+| `vault::EDecimalsMismatch` | A deposit's item has other decimals than the vault recorded for it | Deposit at another vault. The record clears once the item's last receipt burns |
 
 The world's errors apply to the ship's Inventories as much as the vault's.
 
@@ -702,6 +715,9 @@ For operators and owners:
 | `receipt::EInventoryNotEmpty` | Empty every Inventory before creating the vault |
 | `receipt::EPolicyNotClean`, `EOwnerActionsExist` | Clear the access settings or owner actions first |
 | `custody::EReclaimRenounced` | Reclaiming was given up for good, or version 1 created the vault |
+| `custody::EAlreadyClosed`, `EAlreadyOpen` | `close_deposits` on a closed vault, or `open_deposits` on an open one |
+| `custody::EAlreadyEnabled` | `add_inventory` for an Inventory that already backs the vault |
+| `custody::ENoInventory` | `add_inventory` for a component id with no Inventory installed |
 | `custody::ESameInventory` | `move_stock` from an Inventory to itself |
 
 ## Events
@@ -715,11 +731,11 @@ For operators and owners:
 | `receipt::ItemsDonatedEvent` | Items given to the vault with no receipt |
 | `custody::DepositsOpenChangedEvent` | Deposits closed or opened |
 | `custody::DockingOpenedEvent` | `open_docking` ran on the vault |
+| `custody::StockMovedEvent` | `move_stock` moved stock between two of the vault's Inventories |
 | `custody::VaultReclaimedEvent` | The structure left the vault |
 | `custody::VaultResumedEvent` | It came back, with a new `OperatorCap` |
 | `custody::ReclaimRenouncedEvent` | Reclaiming was given up for good. None comes for a version 1 vault: check `reclaim_renounced` |
 | `vault::VersionsRetiredEvent` | Package versions below `min_version` stopped working |
-| `custody::StockMovedEvent` | `move_stock` moved stock between two of the vault's Inventories |
 
 In the mint and redeem events, `quantity` is in the world's base units and `amount`
 in receipt units. `receipt_decimals` applies to `amount`. Transfers, splits, joins

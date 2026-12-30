@@ -47,9 +47,9 @@ const ENoInventory: vector<u8> = b"Entity has no Inventory at this component id"
 #[error(code = 2)]
 const EAlreadyEnabled: vector<u8> = b"Inventory already backs this vault's receipts";
 #[error(code = 3)]
-const EDepositsClosed: vector<u8> = b"Vault is already closed to deposits";
+const EAlreadyClosed: vector<u8> = b"Vault is already closed to deposits";
 #[error(code = 4)]
-const EDepositsOpen: vector<u8> = b"Vault is already open to deposits";
+const EAlreadyOpen: vector<u8> = b"Vault is already open to deposits";
 #[error(code = 5)]
 const EReclaimRenounced: vector<u8> =
     b"This vault can never be reclaimed: its operator renounced it, or version 1 created it";
@@ -206,7 +206,7 @@ public fun close_deposits(
     config.assert_operator(operator);
     config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
-    assert!(entity.has_owner_action(receipt::deposit_action()), EDepositsClosed);
+    assert!(entity.has_owner_action(receipt::deposit_action()), EAlreadyClosed);
     let (cap, borrowed) = config.lend_cap(ticket);
     let prefix = receipt::deposit_action();
     entity.owner_action_names().do!(|name| {
@@ -232,7 +232,7 @@ public fun open_deposits(
     config.assert_operator(operator);
     config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
-    assert!(!entity.has_owner_action(receipt::deposit_action()), EDepositsOpen);
+    assert!(!entity.has_owner_action(receipt::deposit_action()), EAlreadyOpen);
     let (cap, borrowed) = config.lend_cap(ticket);
     // The primary action also marks the vault as open, so it comes back even if
     // the game has uninstalled the primary Inventory.

@@ -8,8 +8,11 @@
 ///
 /// `check_in_batch` and `check_out_batch` move many items in one call. The caller
 /// routes every row: which of the ship's Inventories and which of the vault's.
-/// Each Inventory on either side is used under one world request. `check_in` and
-/// `check_out`, from version 1, use the vault's primary Inventory only.
+/// Every batch call here takes its rows in the same order, whichever way the
+/// cargo moves: `asset_ids`, `ship_inventory_ids`, `hub_inventory_ids`,
+/// `quantities`. Each Inventory on either side is used under one world request.
+/// `check_in` and `check_out`, from version 1, use the vault's primary
+/// Inventory only.
 /// `donate_batch` moves cargo in like `check_in_batch` but mints nothing.
 module warehouse_receipts::port;
 
@@ -123,8 +126,10 @@ public fun donate_batch(
 
 /// Receipts to ship cargo, one row per part: `quantities[i]` base units of
 /// `asset_ids[i]` from the vault's Inventory `hub_inventory_ids[i]` into the
-/// ship's Inventory `ship_inventory_ids[i]`. The rows must take exactly what
-/// `receipts` claim, per asset (see `receipt::redeem_items`). Needs no `Variant`.
+/// ship's Inventory `ship_inventory_ids[i]`. The rows come in the same order as
+/// `check_in_batch`'s, ship before vault, though the cargo moves the other way.
+/// The rows must take exactly what `receipts` claim, per asset (see
+/// `receipt::redeem_items`). Needs no `Variant`.
 public fun check_out_batch(
     registry: &VaultRegistry,
     config: &VaultConfig,
@@ -134,13 +139,18 @@ public fun check_out_batch(
     ship: &mut Entity,
     ship_cap: &AccessCap,
     asset_ids: vector<u64>,
-    hub_inventory_ids: vector<u64>,
     ship_inventory_ids: vector<u64>,
+    hub_inventory_ids: vector<u64>,
     quantities: vector<u64>,
     clock: &Clock,
     ctx: &mut TxContext,
 ) {
-    batch::assert_rows(vector[asset_ids.length(), ship_inventory_ids.length()]);
+    batch::assert_rows(vector[
+        asset_ids.length(),
+        ship_inventory_ids.length(),
+        hub_inventory_ids.length(),
+        quantities.length(),
+    ]);
     let items = receipt::redeem_items(
         registry,
         config,

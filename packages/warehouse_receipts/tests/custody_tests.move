@@ -408,7 +408,7 @@ fun check_out_rows(
     });
     held.do!(|receipt| ts::return_to_sender(scenario, receipt));
     let ship_ids = asset_ids.map_ref!(|_| INV);
-    check_out_with(scenario, hub_id, ship_id, receipts, asset_ids, hub_ids, ship_ids, quantities);
+    check_out_with(scenario, hub_id, ship_id, receipts, asset_ids, ship_ids, hub_ids, quantities);
 }
 
 /// PLAYER pays `receipts` for the rows, into the ship's Inventories `ship_ids`.
@@ -418,8 +418,8 @@ fun check_out_with(
     ship_id: ID,
     receipts: vector<Balance>,
     asset_ids: vector<u64>,
-    hub_ids: vector<u64>,
     ship_ids: vector<u64>,
+    hub_ids: vector<u64>,
     quantities: vector<u64>,
 ) {
     ts::next_tx(scenario, PLAYER);
@@ -439,8 +439,8 @@ fun check_out_with(
         &mut ship,
         &cap,
         asset_ids,
-        hub_ids,
         ship_ids,
+        hub_ids,
         quantities,
         &clock,
         scenario.ctx(),
@@ -1055,8 +1055,8 @@ fun batches_route_the_ship_side_too() {
         ship_id,
         vector[receipt],
         vector[LENS_ASSET, LENS_ASSET],
-        vector[INV2, INV2],
         vector[INV, INV2],
+        vector[INV2, INV2],
         vector[15, 25],
     );
     assert_lens(&mut scenario, hub_id, 0, 0);
@@ -1156,8 +1156,8 @@ fun check_out_rows_need_every_column() {
         ship_id,
         vector[receipt],
         vector[LENS_ASSET],
-        vector[INV],
         vector[INV, INV],
+        vector[INV],
         vector[10],
     );
     abort
@@ -1778,6 +1778,26 @@ fun closed_vault_refuses_deposits() {
     create_vault(&mut scenario, hub_id);
     set_deposits(&mut scenario, hub_id, false);
     check_in(&mut scenario, hub_id, ship_id, 10);
+    abort
+}
+
+/// The operator gets its own error, not the one depositors see.
+#[test, expected_failure(abort_code = custody::EAlreadyClosed)]
+fun closing_a_closed_vault_says_so() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, false);
+    set_deposits(&mut scenario, hub_id, false);
+    abort
+}
+
+#[test, expected_failure(abort_code = custody::EAlreadyOpen)]
+fun opening_an_open_vault_says_so() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, true);
     abort
 }
 

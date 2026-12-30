@@ -18,10 +18,10 @@ transferable. The adapter reads no world object.
 
 An operator can take the structure cap back with `custody::reclaim` at any time,
 unless one has called `custody::renounce_reclaim` on the vault, which is
-permanent. Reclaiming deletes the `OperatorCap`. The payout address stays as it is, and claims
-keep paying it, until the vault is resumed and the holder of the new
-`OperatorCap` calls `update_operator`. An operator giving up the structure
-should first claim every pool and re-point the address.
+permanent. Reclaiming deletes the `OperatorCap`. The payout address stays as
+it is, and claims keep paying it, until the vault is resumed and the holder of
+the new `OperatorCap` calls `update_operator`. An operator giving up the
+structure should first claim every pool and re-point the address.
 
 ## Entry points
 
