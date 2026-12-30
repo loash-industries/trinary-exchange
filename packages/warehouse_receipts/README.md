@@ -303,11 +303,20 @@ fixing that, so anyone may:
 | Switch the grid on | `upkeep::power_on` |
 | Bring a generator or fuel bay online | `upkeep::generator_on`, `upkeep::fuel_bay_on` |
 | Bring an Inventory online | `upkeep::inventory_on`, `upkeep::enabled_inventory_on` |
+| Switch off an Inventory that overloads the grid | `upkeep::shed_inventory` |
 | Make a newly installed Inventory back the vault | `custody::add_inventory` |
 | Join an item's stacks in one Inventory, or empty one | `custody::move_stock` |
 
 A grid that runs dry switches itself off. **Refuelling does not switch it back
-on**: call `power_on` afterwards. The vault lends its own owner cap for these calls
+on**: call `power_on` afterwards.
+
+Switching an Inventory on aborts with `upkeep::EWouldOverload` if the online
+generators cannot carry the Firm power it draws, so nobody can trip the grid
+that way. Version 1's `inventory_on` lacks that check and stays callable, so it
+can still overload the grid through the primary Inventory. A grid that wants
+more Firm power than it has stays off whatever `power_on` does: anyone may then
+`shed_inventory` an Inventory backing the vault, which aborts unless the grid is
+overloaded and the switch-off lowers its Firm load, then call `power_on`. The vault lends its own owner cap for these calls
 and takes it back before the call ends, so the caller never controls it.
 
 ## What a vault operator can do
@@ -582,7 +591,8 @@ from being used, each function added since version 1 takes the shared
 `min_version` is above the version it was published in. These are `create_vault`
 (which took the registry already), everything in `custody`, the batch calls
 (`port::check_in_batch`, `check_out_batch`, `receipt::deposit_items`,
-`redeem_items`), `receipt::record_decimals` and `upkeep::enabled_inventory_on`.
+`redeem_items`), `receipt::record_decimals`, `upkeep::enabled_inventory_on` and
+`upkeep::shed_inventory`.
 
 `vault::retire_older_versions(registry)` raises `min_version` to the version of
 the package it is called through. Anyone may call it, as it only moves to code
@@ -598,7 +608,8 @@ argument, since an upgrade cannot change their signatures: depositing,
 redeeming, `port` and the `upkeep` calls version 1 had (`power_on`,
 `generator_on`, `fuel_bay_on`, `inventory_on`, `set_power_grid`,
 `follow_manifest_for_power`). Their code in every version stays callable, so a
-retired version still mints and redeems. A fix in one of them is optional for
+retired version still mints and redeems, and version 1's `inventory_on` still
+switches the primary Inventory on without checking the grid can carry it. A fix in one of them is optional for
 callers, and a later version cannot remove what they allow.
 
 **For app builders:** call these functions through the latest package id, and
@@ -626,6 +637,8 @@ The error a user is most likely to meet, and what to do about it.
 | `core::entity::ENotDocked`, `EWrongSource` | The ship is not docked at the vault | Dock |
 | `core::access::EOwnerOnly` | The structure's rules refuse this caller | On docking at a version 1 vault, `open_docking` |
 | `power::grid_load::EOutOfFuel`, `ENoGrant`, `EModuleOff` | An Inventory used, the ship's or the vault's, is not online | Refuel, then switch on |
+| `upkeep::EWouldOverload` | The online generators cannot carry the Inventory being switched on | Bring more generators or fuel online first |
+| `upkeep::ENotOverloaded` | `shed_inventory` on a grid that carries its load, or on an Inventory whose switch-off would not lighten it | Nothing to shed. Call `power_on` if the grid is off |
 
 The world's errors apply to the ship's Inventories as much as the vault's.
 

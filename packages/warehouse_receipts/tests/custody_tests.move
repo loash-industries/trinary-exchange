@@ -65,7 +65,7 @@ const GRAM: u64 = 1_000_000;
 
 /// The game installs a second Inventory on the hub, as its server may at any time.
 fun install_inv2(scenario: &mut ts::Scenario, hub_id: ID) {
-    install_inv2_drawing(scenario, hub_id, DRAW, power_grid::firm());
+    install_inv2_drawing(scenario, hub_id, DRAW, power_grid::firm(), true);
 }
 
 fun install_inv2_drawing(
@@ -73,6 +73,7 @@ fun install_inv2_drawing(
     hub_id: ID,
     draw: u64,
     draw_kind: power_grid::DrawKind,
+    online: bool,
 ) {
     ts::next_tx(scenario, ADMIN);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
@@ -88,7 +89,7 @@ fun install_inv2_drawing(
         draw_kind,
         0,
         0,
-        true,
+        online,
         &clock,
         scenario.ctx(),
     );
@@ -749,6 +750,12 @@ fun assert_ore(scenario: &mut ts::Scenario, hub_id: ID, inv1: u64, inv2: u64) {
 
 /// Switch one of the hub's Inventories off, as a power crew could.
 fun switch_off(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
+    set_desired(scenario, hub_id, inventory_id, false);
+}
+
+/// Ask for one of the hub's Inventories to be on or off with no check on the
+/// grid, as a power crew could, or version 1's `inventory_on` for the primary.
+fun set_desired(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64, online: bool) {
     ts::next_tx(scenario, OPERATOR);
     let mut config = ts::take_shared<VaultConfig>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
@@ -756,7 +763,7 @@ fun switch_off(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
     let clock = clock::create_for_testing(scenario.ctx());
     let (cap, borrowed) = config.lend_cap(ticket);
     let mut req = hub.interact(string::utf8(b"set_desired_state"), scenario.ctx());
-    grid_load::set_desired_state(&mut hub, &mut req, inventory_id, false, &clock);
+    grid_load::set_desired_state(&mut hub, &mut req, inventory_id, online, &clock);
     access::verify_owner(&hub, &mut req, &cap);
     hub.complete_request(req);
     config.take_back_cap(cap, borrowed);
@@ -2649,5 +2656,211 @@ fun burning_less_than_the_shortfall_keeps_deposits_closed() {
     ts::return_to_sender(&scenario, balance);
     ts::return_shared(collection);
     check_in_asset(&mut scenario, hub_id, ship_id, ORE_ASSET, KG / 10);
+    abort
+}
+
+// === Grid: switching on cannot trip it ===
+
+/// More Firm power than the hub's generators give.
+const HEAVY: u64 = 1_000_000 * DRAW;
+
+/// A vault over INV and an INV2 that would overload the grid, off.
+fun vault_with_heavy_inv2(scenario: &mut ts::Scenario): (ID, ID) {
+    let (hub_id, ship_id) = world(scenario);
+    install_inv2_drawing(scenario, hub_id, HEAVY, power_grid::firm(), false);
+    create_vault(scenario, hub_id);
+    (hub_id, ship_id)
+}
+
+fun grid_on(scenario: &mut ts::Scenario, hub_id: ID): bool {
+    ts::next_tx(scenario, STRANGER);
+    let hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let on = power_grid::power_grid(&hub).on_at_last_settled();
+    ts::return_shared(hub);
+    on
+}
+
+/// STRANGER switches the grid on.
+fun power_on(scenario: &mut ts::Scenario, hub_id: ID) {
+    ts::next_tx(scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::power_on(
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_power_grid"),
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+}
+
+/// STRANGER switches the primary Inventory on through `inventory_on`.
+fun primary_on(scenario: &mut ts::Scenario, hub_id: ID) {
+    ts::next_tx(scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::inventory_on(
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_desired_state"),
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+}
+
+/// STRANGER sheds Inventory `inventory_id`.
+fun shed(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
+    ts::next_tx(scenario, STRANGER);
+    let registry = ts::take_shared<VaultRegistry>(scenario);
+    let mut config = ts::take_shared<VaultConfig>(scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::shed_inventory(
+        &registry,
+        &mut config,
+        &mut hub,
+        ticket,
+        string::utf8(b"set_desired_state"),
+        inventory_id,
+        &clock,
+        scenario.ctx(),
+    );
+    clock.destroy_for_testing();
+    ts::return_shared(hub);
+    ts::return_shared(config);
+    ts::return_shared(registry);
+}
+
+/// Before the fix, this tripped the grid and `power_on` could not bring it back.
+#[test, expected_failure(abort_code = upkeep::EWouldOverload)]
+fun no_one_can_switch_on_an_inventory_the_grid_cannot_carry() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = vault_with_heavy_inv2(&mut scenario);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    enabled_on(&mut scenario, hub_id, INV2);
+    abort
+}
+
+/// `inventory_on` checks too, and refuses to add Firm load to a grid already
+/// over its power.
+#[test, expected_failure(abort_code = upkeep::EWouldOverload)]
+fun inventory_on_adds_no_load_to_an_overloaded_grid() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = vault_with_heavy_inv2(&mut scenario);
+    switch_off(&mut scenario, hub_id, INV);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    assert!(!grid_on(&mut scenario, hub_id));
+    primary_on(&mut scenario, hub_id);
+    abort
+}
+
+#[test]
+fun an_inventory_that_fits_still_switches_on() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    install_inv2_drawing(&mut scenario, hub_id, DRAW, power_grid::firm(), false);
+    create_vault(&mut scenario, hub_id);
+    enabled_on(&mut scenario, hub_id, INV2);
+    switch_off(&mut scenario, hub_id, INV);
+    primary_on(&mut scenario, hub_id);
+    assert!(grid_on(&mut scenario, hub_id));
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    scenario.end();
+}
+
+/// Switching on an Elastic Inventory adds no Firm load, so it never trips.
+#[test]
+fun an_elastic_inventory_switches_on_whatever_it_draws() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    install_inv2_drawing(&mut scenario, hub_id, HEAVY, power_grid::elastic(), false);
+    create_vault(&mut scenario, hub_id);
+    enabled_on(&mut scenario, hub_id, INV2);
+    assert!(grid_on(&mut scenario, hub_id));
+    scenario.end();
+}
+
+/// A switch-on that adds no Firm load passes even on an overloaded grid.
+#[test]
+fun a_switch_on_that_adds_no_load_passes_on_an_overloaded_grid() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = vault_with_heavy_inv2(&mut scenario);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    enabled_on(&mut scenario, hub_id, INV2);
+    assert!(!grid_on(&mut scenario, hub_id));
+    scenario.end();
+}
+
+// === Grid: shedding load ===
+
+/// A trip from outside this version, as version 1's `inventory_on` can still
+/// cause: `power_on` alone can't recover, shedding the Inventory can.
+#[test]
+fun anyone_can_shed_an_inventory_that_trips_the_grid() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = vault_with_heavy_inv2(&mut scenario);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    assert!(!grid_on(&mut scenario, hub_id));
+    power_on(&mut scenario, hub_id);
+    assert!(!grid_on(&mut scenario, hub_id));
+
+    shed(&mut scenario, hub_id, INV2);
+    power_on(&mut scenario, hub_id);
+    assert!(grid_on(&mut scenario, hub_id));
+    check_out(&mut scenario, hub_id, ship_id, 5);
+    scenario.end();
+}
+
+#[test, expected_failure(abort_code = upkeep::ENotOverloaded)]
+fun nothing_is_shed_from_a_grid_that_carries_its_load() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = vault_with_heavy_inv2(&mut scenario);
+    shed(&mut scenario, hub_id, INV);
+    abort
+}
+
+/// Shedding must lower the Firm load: an Inventory already off can't be shed.
+#[test, expected_failure(abort_code = upkeep::ENotOverloaded)]
+fun shedding_must_lighten_the_load() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = vault_with_heavy_inv2(&mut scenario);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    shed(&mut scenario, hub_id, INV);
+    shed(&mut scenario, hub_id, INV);
+    abort
+}
+
+#[test, expected_failure(abort_code = upkeep::EInventoryNotEnabled)]
+fun only_an_inventory_backing_the_vault_is_shed() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    install_inv2_drawing(&mut scenario, hub_id, HEAVY, power_grid::firm(), false);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    shed(&mut scenario, hub_id, INV2);
+    abort
+}
+
+#[test, expected_failure(abort_code = vault::EVersionRetired)]
+fun retired_version_sheds_nothing() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = vault_with_heavy_inv2(&mut scenario);
+    set_desired(&mut scenario, hub_id, INV2, true);
+    retire_this_version(&mut scenario);
+    shed(&mut scenario, hub_id, INV2);
     abort
 }

@@ -5,8 +5,12 @@
 /// cap. The cap is lent and returned inside the call.
 ///
 /// Switching things on is open to anyone, so a holder can bring a vault back
-/// after the grid trips. Switching off, and choosing who may run the structure
-/// from the game client, need the `OperatorCap`.
+/// after the grid trips. Switching an Inventory on aborts if the online
+/// generators can't carry it, so no one can trip the grid that way. Switching
+/// off, and choosing who may run the structure from the game client, need the
+/// `OperatorCap`, with one exception: while the grid wants more Firm power than
+/// its generators give, anyone may switch off an Inventory that backs the
+/// vault, to bring the grid back.
 ///
 /// `action` is the name the game gave the power action on this entity (on the
 /// `dev` deployment: `set_power_grid`, `set_generator`, `set_fuel_bay`,
@@ -37,6 +41,10 @@ use warehouse_receipts::{receipt, vault::{OperatorCap, VaultConfig, VaultRegistr
 const EWrongEntity: vector<u8> = b"Vault is bound to a different entity";
 #[error(code = 1)]
 const EInventoryNotEnabled: vector<u8> = b"Inventory does not back this vault's receipts";
+#[error(code = 2)]
+const EWouldOverload: vector<u8> = b"The online generators cannot carry this Inventory";
+#[error(code = 3)]
+const ENotOverloaded: vector<u8> = b"The grid is not overloaded, or this does not lighten it";
 
 // === Public Functions: anyone ===
 
@@ -112,7 +120,36 @@ public fun enabled_inventory_on(
     switch_inventory_on(config, entity, cap, action, inventory_id, clock, ctx);
 }
 
+/// Switch off Inventory `inventory_id`, which must back the vault's receipts,
+/// while the grid wants more Firm power than its generators give, as happens if
+/// someone runs version 1's `inventory_on`. Aborts unless the grid is overloaded
+/// and this lowers its Firm load. Call `power_on` once it fits again.
+public fun shed_inventory(
+    registry: &VaultRegistry,
+    config: &mut VaultConfig,
+    entity: &mut Entity,
+    cap: Receiving<AccessCap>,
+    action: String,
+    inventory_id: u64,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    registry.assert_current();
+    assert!(
+        receipt::enabled_inventories(config, entity).contains(&inventory_id),
+        EInventoryNotEnabled,
+    );
+    let mut req = start(config, entity, action, ctx);
+    let before = power_grid::power_grid(entity).desired_firm_mw();
+    grid_load::set_desired_state(entity, &mut req, inventory_id, false, clock);
+    let grid = power_grid::power_grid(entity);
+    assert!(before > grid.capacity_mw() && grid.desired_firm_mw() < before, ENotOverloaded);
+    finish(config, entity, req, cap);
+}
+
 /// Switch on Inventory `inventory_id`, which must back the vault's receipts.
+/// Aborts if that asks for more Firm power than the online generators give and
+/// adds to the Firm load.
 fun switch_inventory_on(
     config: &mut VaultConfig,
     entity: &mut Entity,
@@ -127,7 +164,11 @@ fun switch_inventory_on(
         EInventoryNotEnabled,
     );
     let mut req = start(config, entity, action, ctx);
+    let before = power_grid::power_grid(entity).desired_firm_mw();
     grid_load::set_desired_state(entity, &mut req, inventory_id, true, clock);
+    let grid = power_grid::power_grid(entity);
+    let after = grid.desired_firm_mw();
+    assert!(after <= grid.capacity_mw() || after <= before, EWouldOverload);
     finish(config, entity, req, cap);
 }
 
