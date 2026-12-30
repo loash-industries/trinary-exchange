@@ -160,6 +160,14 @@ and a redemption pays per Inventory it touches.
 A plan made against stale balances aborts if another transaction changed them
 first: read them again and retry.
 
+**Getting the receipts out of the transaction.** `check_in_batch` and
+`deposit_items` return a `vector<Balance>`, one receipt per item in the order
+the items first appear in the rows. A transaction's `TransferObjects` command
+cannot take a vector, so either pass it to `multicoin::batch_transfer` with the
+recipient, or take each receipt out with `0x1::vector::pop_back` (last item
+first) and drop the empty vector with `0x1::vector::destroy_empty`. Both were
+checked on a local network.
+
 No approval is needed from the operator, and the game server does not take part
 in the deposit itself. It does sponsor the docking before it.
 
@@ -279,8 +287,8 @@ flowchart TD
 |---|---|
 | `vault::is_reclaimed(config)` | Has the owner taken the structure back? |
 | `vault::reclaim_renounced(config)` | Has the operator permanently given that up? True for every vault version 1 made |
-| `receipt::is_solvent(config, collection, entity, variant)` | Do the vault's Inventories cover every receipt for this item? Aborts on a reclaimed vault |
-| `receipt::enabled_inventories(config, entity)` | Which Inventories can receipts redeem from? Aborts on a reclaimed vault |
+| `receipt::is_solvent(config, collection, entity, variant)` | Do the vault's Inventories cover every receipt for this item? False on a reclaimed vault with receipts out |
+| `receipt::enabled_inventories(config, entity)` | Which Inventories can receipts redeem from? None on a reclaimed vault |
 | `vault::home_entity_id(config)` | Which structure is this, reclaimed or not? |
 
 These describe the present. On a vault that has not renounced, the operator can
@@ -291,6 +299,19 @@ reclaim in the very next transaction.
 `multicoin::burn` destroys a receipt and gives nothing back. Its use is clearing
 out receipts that can never be redeemed, such as those of a deleted structure. The
 items, if they still exist, become surplus that no receipt claims.
+
+### Give items to a vault
+
+`port::check_in_batch`'s twin `port::donate_batch` takes the same rows and moves
+the items into the vault without minting a receipt; `receipt::donate_items` does
+it for `Item`s the transaction already holds. The items are given for good.
+
+This is how a [short vault](#what-no-vault-can-prevent) is made whole: once its
+Inventories hold what the outstanding receipts for an item claim, it takes
+deposits of that item again. Anyone can do it, the operator included. Items given
+beyond the shortfall are surplus that no receipt claims. Like a deposit, a
+donation needs a docked ship and deposits open, and emits
+`receipt::ItemsDonatedEvent`.
 
 ### Keep a vault running
 
@@ -304,6 +325,7 @@ fixing that, so anyone may:
 | Bring a generator or fuel bay online | `upkeep::generator_on`, `upkeep::fuel_bay_on` |
 | Bring an Inventory online | `upkeep::inventory_on`, `upkeep::enabled_inventory_on` |
 | Switch off an Inventory that overloads the grid | `upkeep::shed_inventory` |
+| Several of these in one transaction | `upkeep::open_session`, then any `session_*` call, then `close_session` |
 | Make a newly installed Inventory back the vault | `custody::add_inventory` |
 | Join an item's stacks in one Inventory, or empty one | `custody::move_stock` |
 
@@ -318,6 +340,16 @@ more Firm power than it has stays off whatever `power_on` does: anyone may then
 `shed_inventory` an Inventory backing the vault, which aborts unless the grid is
 overloaded and the switch-off lowers its Firm load, then call `power_on`. The vault lends its own owner cap for these calls
 and takes it back before the call ends, so the caller never controls it.
+
+**One transaction, one signature.** Each call above borrows the owner cap
+through its own `Receiving` ticket, and a ticket works once per transaction. To
+bring a vault back in one go, open a session: `upkeep::open_session` borrows the
+cap once, `session_fuel_bay_on`, `session_generator_on`, `session_inventory_on`,
+`session_shed_inventory` and `session_power_on` use it, in any order and as often
+as needed, and `upkeep::close_session` returns it. The session cannot outlive the
+transaction, and nothing else can use the cap meanwhile. For example, recovering
+from a trip is `open_session`, `session_shed_inventory`, `session_power_on`,
+`close_session`.
 
 ## What a vault operator can do
 
@@ -392,8 +424,9 @@ flowchart TD
 traded. If the owner resumes with the items in place, every receipt works again.
 If they took some and resume anyway, receipts for those items are short: they
 share what is left, first come, first served, and the vault takes no deposit of
-those items until the claims are covered again. If the owner never resumes, the
-receipts have nothing behind them.
+those items until the claims are covered again, by
+[giving items](#give-items-to-a-vault) or burning receipts. If the owner never
+resumes, the receipts have nothing behind them.
 
 ### Resume a reclaimed vault
 
@@ -413,8 +446,9 @@ flowchart TD
 Unlike a new vault, the Inventories need not be empty, and nothing checks that
 the items are still there. Whatever they hold backs the receipts again; items with
 no receipt stay in the vault as surplus. An item the vault is short of takes no
-deposits until burned receipts bring its claims down to the stock, so new
-depositors never pay the old holders. A structure never gets a second vault, so
+deposits until its stock covers its claims again, so new depositors never pay
+the old holders. An owner who means to make holders whole can
+[give the missing items](#give-items-to-a-vault) after resuming. A structure never gets a second vault, so
 an owner cannot leave short receipts behind and start afresh.
 
 ### Give up reclaiming for good
@@ -522,8 +556,9 @@ These apply to every vault, renounced ones included.
 
 When a vault is short of an item, every receipt for it is still an equal claim, so
 **redemption is first come, first served**. The vault takes no deposits of that
-item until burned receipts bring its claims down to the stock, so new depositors
-never pay old holders. `is_solvent` tells.
+item until its stock covers its claims again, so new depositors never pay old
+holders. Anyone can [give the missing items](#give-items-to-a-vault) to make it
+whole; burning receipts also brings the claims down. `is_solvent` tells.
 
 ## Limits to design around
 
@@ -544,8 +579,12 @@ never pay old holders. `is_solvent` tells.
   `dev` deployment). Read it from the structure.
 - These calls borrow the vault's owner cap, and a transaction can borrow it only
   once per vault: everything in `upkeep`, plus `add_inventory`, `open_docking`,
-  `close_deposits`, `open_deposits` and `reclaim`. Use separate transactions.
-  Deposits, redemptions, `move_stock` and `renounce_reclaim` do not borrow it.
+  `close_deposits`, `open_deposits` and `reclaim`. Use separate transactions,
+  or, for the upkeep calls anyone may make, one
+  [session](#keep-a-vault-running). Deposits, redemptions, donations,
+  `move_stock` and `renounce_reclaim` do not borrow it.
+- On a reclaimed vault the owner cap has left, so no transaction can borrow it:
+  the calls that take it cannot even be built. Read `vault::is_reclaimed` first.
 - Batch calls take one row per part as parallel vectors of the same length. One
   call handles any number of items; what limits it is the transaction's gas and
   its 1,000 objects, counted per stack and Inventory touched.
@@ -581,7 +620,11 @@ and its deposits skip the check that the vault is not short of the item and reco
 no decimals. It cannot deposit once that is full, nor redeem what is kept in the
 others. The version 1 calls in this version (`check_in`, `check_out`,
 `deposit_for_receipt`, `redeem_receipt`) use the primary Inventory only too: their
-signatures cannot take routing.
+signatures cannot take routing. Called through this version, they say so: a
+deposit the primary Inventory has no room for aborts with `receipt::EPrimaryFull`,
+and a redemption it holds too little for, while the vault's Inventories together
+hold enough, aborts with `receipt::EStockElsewhere`. Both name the batch call to
+use instead. Where no other Inventory could help, the world's own error stands.
 
 ## Retiring old versions
 
@@ -591,8 +634,11 @@ from being used, each function added since version 1 takes the shared
 `min_version` is above the version it was published in. These are `create_vault`
 (which took the registry already), everything in `custody`, the batch calls
 (`port::check_in_batch`, `check_out_batch`, `receipt::deposit_items`,
-`redeem_items`), `receipt::record_decimals`, `upkeep::enabled_inventory_on` and
-`upkeep::shed_inventory`.
+`redeem_items`), donating (`port::donate_batch`, `receipt::donate_items`),
+`receipt::record_decimals`, `upkeep::enabled_inventory_on`,
+`upkeep::shed_inventory`, `upkeep::open_session` and every `session_*` call. A
+`Session` opened through a later version has the same type, so each session call
+checks its own version too.
 
 `vault::retire_older_versions(registry)` raises `min_version` to the version of
 the package it is called through. Anyone may call it, as it only moves to code
@@ -621,8 +667,10 @@ The error a user is most likely to meet, and what to do about it.
 
 | Error | Meaning | What helps |
 |---|---|---|
-| `receipt::EWrongEntity` | Wrong structure for this vault, or the vault is reclaimed | Check `vault::is_reclaimed` |
-| `receipt::EDepositsNotEnabled` | Deposits are closed, or the Inventory named does not back the vault | Wait, route elsewhere, or `add_inventory` |
+| `vault::EVaultReclaimed` | Its owner has taken the structure back. Nothing deposits, redeems or runs upkeep | Wait for a resume, or sell the receipt |
+| `receipt::EWrongEntity` | Wrong structure for this vault | Pass the vault's own, `vault::home_entity_id` |
+| `receipt::EDepositsClosed` | The operator has closed the vault to deposits. Receipts still redeem | Wait, or deposit at another vault |
+| `receipt::EDepositsNotEnabled` | The Inventory named does not back the vault | Route elsewhere, or `add_inventory` |
 | `receipt::ERedeemNotEnabled` | The Inventory named does not back the vault | Route elsewhere, or `add_inventory` |
 | `receipt::EWrongTotal` | A batch redemption's rows do not add up to what its receipts claim, item by item | Fix the rows, or split the receipts to match |
 | `batch::ELengthMismatch`, `EEmptyBatch` | The batch's vectors differ in length, or are empty | One value per row in each |
@@ -630,7 +678,9 @@ The error a user is most likely to meet, and what to do about it.
 | `inventory::EOverCapacity` | An Inventory named has no room for its rows | Route them elsewhere |
 | `inventory::item::EInsufficientQuantity` | An Inventory named holds less than its rows take | Route them elsewhere. If no Inventory has it, the vault is short |
 | `inventory::item::EBelowMinimum`, `ERemainderBelowMinimum` | A mass part under 0.01 kg, or one that would leave less than that | Change the rows, `move_stock` to join stacks, or join receipts |
-| `receipt::EShortOfItem` | The vault holds less of this item than its receipts claim, so it takes no deposit of it | Deposit at another vault. It reopens once enough receipts for the item are burned |
+| `receipt::EShortOfItem` | The vault holds less of this item than its receipts claim, so it takes no deposit of it | Deposit at another vault. It reopens once someone gives the missing items (`port::donate_batch`) or enough receipts are burned |
+| `receipt::EPrimaryFull` | A version 1 call: the primary Inventory has no room, but the vault has others | `port::check_in_batch`, routed to another Inventory |
+| `receipt::EStockElsewhere` | A version 1 call: the primary Inventory holds too little, but the others hold the rest | `port::check_out_batch`, routed over the Inventories that hold it |
 | `vault::EWrongCollection` | The receipt is from another vault | Redeem at its own vault |
 | `vault::EWrongVariant` | The `Variant` passed is not this receipt's item | Pass the matching record |
 | `vault::EVersionRetired` | The app called a retired version of this package | Call it through the latest package id |
@@ -639,6 +689,7 @@ The error a user is most likely to meet, and what to do about it.
 | `power::grid_load::EOutOfFuel`, `ENoGrant`, `EModuleOff` | An Inventory used, the ship's or the vault's, is not online | Refuel, then switch on |
 | `upkeep::EWouldOverload` | The online generators cannot carry the Inventory being switched on | Bring more generators or fuel online first |
 | `upkeep::ENotOverloaded` | `shed_inventory` on a grid that carries its load, or on an Inventory whose switch-off would not lighten it | Nothing to shed. Call `power_on` if the grid is off |
+| `upkeep::EWrongSession` | A session call, or `close_session`, given another vault's `VaultConfig` | Pass the vault the session was opened on |
 
 The world's errors apply to the ship's Inventories as much as the vault's.
 
@@ -661,6 +712,7 @@ For operators and owners:
 | `receipt::InventoryEnabledEvent` | An Inventory starts backing the vault |
 | `receipt::ReceiptMintedEvent` | A deposit |
 | `receipt::ReceiptRedeemedEvent` | A redemption |
+| `receipt::ItemsDonatedEvent` | Items given to the vault with no receipt |
 | `custody::DepositsOpenChangedEvent` | Deposits closed or opened |
 | `custody::DockingOpenedEvent` | `open_docking` ran on the vault |
 | `custody::VaultReclaimedEvent` | The structure left the vault |

@@ -119,6 +119,7 @@ public fun add_inventory(
     ctx: &mut TxContext,
 ) {
     registry.assert_current();
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(entity.has_component_with_type<Inventory>(inventory_id), ENoInventory);
     let add_redeem = !entity.has_owner_action(receipt::redeem_action_for(config, inventory_id));
@@ -145,6 +146,7 @@ public fun open_docking(
     ctx: &mut TxContext,
 ) {
     registry.assert_current();
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let (cap, borrowed) = config.lend_cap(ticket);
     receipt::open_docking(entity, &cap, ctx);
@@ -202,6 +204,7 @@ public fun close_deposits(
 ) {
     registry.assert_current();
     config.assert_operator(operator);
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(entity.has_owner_action(receipt::deposit_action()), EDepositsClosed);
     let (cap, borrowed) = config.lend_cap(ticket);
@@ -227,6 +230,7 @@ public fun open_deposits(
 ) {
     registry.assert_current();
     config.assert_operator(operator);
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     assert!(!entity.has_owner_action(receipt::deposit_action()), EDepositsOpen);
     let (cap, borrowed) = config.lend_cap(ticket);

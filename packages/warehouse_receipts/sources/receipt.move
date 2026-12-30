@@ -49,7 +49,7 @@ use core::{
     request::Request,
     requirement::{Self, Requirement}
 };
-use inventory::{inventory::{Self, CargoIn, CargoOut, Inventory}, item::Item};
+use inventory::{inventory::{Self, CargoIn, CargoOut, Inventory}, item::{Self, Item}};
 use multicoin::multicoin::{Balance, Collection};
 use power::{grid_fuel::Refuel, grid_load};
 use std::{internal, string::{Self, String}};
@@ -93,6 +93,15 @@ const EWrongTotal: vector<u8> =
 #[error(code = 14)]
 const ENoReceipts: vector<u8> =
     b"No receipt of this item is outstanding, so nothing needs its decimals";
+#[error(code = 15)]
+const EDepositsClosed: vector<u8> =
+    b"The operator has closed this vault to deposits. Receipts still redeem";
+#[error(code = 16)]
+const EStockElsewhere: vector<u8> =
+    b"The primary Inventory holds too little of this item, and version 1's calls use only it: redeem with port::check_out_batch to draw on the vault's other Inventories";
+#[error(code = 17)]
+const EPrimaryFull: vector<u8> =
+    b"The primary Inventory has no room for this, and version 1's calls use only it: deposit with port::check_in_batch to use the vault's other Inventories";
 
 // === Constants ===
 
@@ -129,6 +138,17 @@ public struct InventoryEnabledEvent has copy, drop {
     entity_id: ID,
     vault_config_id: ID,
     inventory_id: u64,
+}
+
+/// Items given to the vault for good, with no receipt minted: `quantities[i]`
+/// base units of `asset_ids[i]` into Inventory `inventory_ids[i]`.
+public struct ItemsDonatedEvent has copy, drop {
+    entity_id: ID,
+    vault_config_id: ID,
+    asset_ids: vector<u64>,
+    inventory_ids: vector<u64>,
+    quantities: vector<u64>,
+    donor: address,
 }
 
 /// `quantity` is the item's base units (1e-9 kg for mass); `amount` is the
@@ -206,6 +226,8 @@ public fun pending_vault_collection(self: &PendingVault): &Collection { &self.co
 /// Lock `item` in the vault's primary Inventory and mint a receipt for exactly
 /// its variant and quantity, in receipt units. `item` must come from an entity
 /// docked with the vault. `deposit_items` puts items in the other Inventories.
+/// Aborts with `EPrimaryFull` if the primary Inventory has no room but the vault
+/// has others.
 public fun deposit_for_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -214,6 +236,7 @@ public fun deposit_for_receipt(
     clock: &Clock,
     ctx: &mut TxContext,
 ): Balance {
+    assert_primary_has_room(config, entity, &item);
     let (key, quantity, decimals) = (item.key(), item.quantity(), item.decimals());
     lock_item(config, entity, config.inventory_id(), item, clock, ctx);
     mint_receipt(config, collection, entity, key, quantity, decimals, ctx)
@@ -228,7 +251,9 @@ public fun deposit_for_receipt(
 ///
 /// The world moves no less than 0.01 kg (100 units) of a mass item and leaves no
 /// smaller stack: a receipt under that, or one that would leave less than that
-/// in the Inventory, aborts there. Join receipts first.
+/// in the Inventory, aborts there. Join receipts first. Aborts with
+/// `EStockElsewhere` if the primary Inventory holds less than the receipt claims
+/// but the vault's Inventories together hold enough.
 public fun redeem_receipt(
     config: &VaultConfig,
     collection: &mut Collection,
@@ -239,6 +264,7 @@ public fun redeem_receipt(
     ctx: &mut TxContext,
 ): Item {
     let (key, quantity) = burn_receipt(config, collection, entity, receipt, variant, ctx);
+    assert_primary_holds(config, entity, key, quantity);
     free_item(config, entity, config.inventory_id(), key, quantity, clock, ctx)
 }
 
@@ -259,6 +285,7 @@ public fun deposit_items(
 ): vector<Balance> {
     registry.assert_current();
     batch::assert_rows(vector[items.length(), inventory_ids.length()]);
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let mut keys = vector[];
     let mut totals = vector[];
@@ -322,6 +349,7 @@ public fun redeem_items(
     registry.assert_current();
     batch::assert_rows(vector[asset_ids.length(), inventory_ids.length(), quantities.length()]);
     assert!(!receipts.is_empty(), EWrongTotal);
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let mut assets = vector[];
     let mut owed = vector[];
@@ -367,6 +395,47 @@ public fun redeem_items(
     batch::collect(slots)
 }
 
+/// Give `items` to the vault for good, with no receipt: `items[i]` goes into
+/// Inventory `inventory_ids[i]`, each Inventory's under one world request.
+/// The items back the receipts already out, so this is how anyone makes a
+/// short vault whole again: once its Inventories hold what the receipts for an
+/// item claim, it takes deposits of that item again. Beyond that, donated items
+/// are surplus that no receipt claims. Every item must come from an entity
+/// docked with the vault; every Inventory must take deposits, be online and
+/// have room, so nothing can be donated while deposits are closed.
+public fun donate_items(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    entity: &mut Entity,
+    items: vector<Item>,
+    inventory_ids: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    registry.assert_current();
+    batch::assert_rows(vector[items.length(), inventory_ids.length()]);
+    config.assert_not_reclaimed();
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let asset_ids = items.map_ref!(|item| vault::asset_id(&item.key()));
+    let quantities = items.map_ref!(|item| item.quantity());
+    let mut slots = batch::slots(items.length());
+    batch::scatter(&mut slots, &vector::tabulate!(items.length(), |row| row), items);
+    let (ids, rows) = batch::group(&inventory_ids);
+    ids.zip_do!(rows, |id, rows| {
+        let items = batch::take(&mut slots, &rows);
+        lock_items(config, entity, id, items, clock, ctx);
+    });
+    batch::destroy_empty(slots);
+    event::emit(ItemsDonatedEvent {
+        entity_id: entity.id(),
+        vault_config_id: object::id(config),
+        asset_ids,
+        inventory_ids,
+        quantities,
+        donor: ctx.sender(),
+    });
+}
+
 /// Record the item decimals of `variant`'s receipts, so that `redeem_items` can
 /// pay them. Only receipts version 1 minted, with none minted since, lack it.
 /// Anyone may call it: the decimals come from the world's frozen record.
@@ -409,9 +478,13 @@ public fun redeem_action_for(config: &VaultConfig, inventory_id: u64): String {
     action_for(redeem_action(), config.inventory_id(), inventory_id)
 }
 
-/// Component ids of the Inventories installed on `entity` that back the vault's receipts.
+/// Component ids of the Inventories installed on `entity` that back the vault's
+/// receipts. None while the vault is reclaimed: nothing redeems then. Aborts
+/// unless `entity` is the vault's own.
 public fun enabled_inventories(config: &VaultConfig, entity: &Entity): vector<u64> {
-    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    assert!(config.home_entity_id() == entity.id(), EWrongEntity);
+    // The owner of a reclaimed entity can add actions of the vault's names.
+    if (config.is_reclaimed()) return vector[];
     installed_inventories(entity).filter!(
         |id| entity.has_owner_action(redeem_action_for(config, *id)),
     )
@@ -424,14 +497,15 @@ public fun enabled_inventories(config: &VaultConfig, entity: &Entity): vector<u6
 /// in the vault's tenant: any other argument would answer for a different
 /// supply or a different stock. Returns false, without aborting, when receipts
 /// are outstanding and no enabled Inventory is left on the entity (the admin's
-/// `inventory::uninstall` / `migrate`).
+/// `inventory::uninstall` / `migrate`), and while the vault is reclaimed, when
+/// no Inventory backs it.
 public fun is_solvent(
     config: &VaultConfig,
     collection: &Collection,
     entity: &Entity,
     variant: &Variant,
 ): bool {
-    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    assert!(config.home_entity_id() == entity.id(), EWrongEntity);
     assert!(object::id(collection) == config.collection_id(), EWrongCollection);
     let key = variant.key();
     assert!(key.tenant() == config.tenant(), EWrongTenant);
@@ -715,6 +789,7 @@ fun burn_receipt(
     variant: &Variant,
     ctx: &TxContext,
 ): (VariantKey, u64) {
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let balance_id = object::id(&receipt);
     let (key, quantity, amount) = vault::burn(config, collection, receipt, variant, ctx);
@@ -752,10 +827,15 @@ fun start_deposit(
     inventory_id: u64,
     ctx: &mut TxContext,
 ): Request {
+    config.assert_not_reclaimed();
     // Another vault's entity has actions of the same names.
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let name = deposit_action_for(config, inventory_id);
-    assert!(entity.has_owner_action(name), EDepositsNotEnabled);
+    if (!entity.has_owner_action(name)) {
+        // The primary action is there exactly while deposits are open.
+        assert!(entity.has_owner_action(deposit_action()), EDepositsClosed);
+        abort EDepositsNotEnabled
+    };
     let mut req = entity.interact(name, ctx);
     pop_mint(&mut req);
     req
@@ -776,6 +856,7 @@ fun start_withdrawal(
     inventory_id: u64,
     ctx: &mut TxContext,
 ): Request {
+    config.assert_not_reclaimed();
     assert!(config.entity_id() == entity.id(), EWrongEntity);
     let name = redeem_action_for(config, inventory_id);
     assert!(entity.has_owner_action(name), ERedeemNotEnabled);
@@ -790,6 +871,38 @@ fun finish_withdrawal(entity: &mut Entity, mut req: Request, clock: &Clock) {
     access::resolve(entity, &mut req);
     pop_redeem(&mut req);
     entity.complete_request(req);
+}
+
+/// For version 1's single-item deposit: abort with `EPrimaryFull`, rather than
+/// the world's `EOverCapacity`, if `item` does not fit in the primary Inventory
+/// but the vault has another. Computes the volume as the world does: the
+/// item's stack is rounded up as a whole.
+fun assert_primary_has_room(config: &VaultConfig, entity: &Entity, item: &Item) {
+    let enabled = enabled_inventories(config, entity);
+    let primary = config.inventory_id();
+    if (enabled.length() < 2 || !enabled.contains(&primary)) return;
+    let inv = inventory::inventory(entity, primary);
+    let bag = inv.items();
+    let key = item.key();
+    let after = item::stack_volume(item.unit_volume(), bag.balance(key) + item.quantity(), item.decimals());
+    let used = (inv.used() - bag.volume_of(key) as u128) + (after as u128);
+    assert!(used <= (inv.capacity() as u128), EPrimaryFull);
+}
+
+/// For version 1's single-receipt redemption: abort with `EStockElsewhere`,
+/// rather than the world's `EInsufficientQuantity`, if the primary Inventory
+/// holds less than `quantity` of `key` but the vault's Inventories together
+/// hold enough.
+fun assert_primary_holds(config: &VaultConfig, entity: &Entity, key: VariantKey, quantity: u64) {
+    let primary = config.inventory_id();
+    let mut here = 0;
+    let mut held = 0u128;
+    enabled_inventories(config, entity).do!(|id| {
+        let balance = inventory::balance_of(entity, id, key);
+        held = held + (balance as u128);
+        if (id == primary) here = balance;
+    });
+    assert!(here >= quantity || held < (quantity as u128), EStockElsewhere);
 }
 
 fun enable(
@@ -828,6 +941,14 @@ fun pop_redeem(req: &mut Request) {
 }
 
 // === Test Functions ===
+
+/// `(entity_id, asset_ids, inventory_ids, quantities, donor)`.
+#[test_only]
+public fun donated_fields(
+    e: &ItemsDonatedEvent,
+): (ID, vector<u64>, vector<u64>, vector<u64>, address) {
+    (e.entity_id, e.asset_ids, e.inventory_ids, e.quantities, e.donor)
+}
 
 /// `(entity_id, vault_config_id, inventory_id)`.
 #[test_only]

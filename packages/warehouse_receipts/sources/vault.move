@@ -78,6 +78,9 @@ const EDecimalsNotRecorded: vector<u8> =
     b"No item decimals recorded for this receipt asset: call receipt::record_decimals";
 #[error(code = 11)]
 const EDecimalsMismatch: vector<u8> = b"Item decimals differ from those recorded for this asset";
+#[error(code = 12)]
+const EVaultReclaimed: vector<u8> =
+    b"Its owner has taken this vault's structure back: nothing deposits, redeems or runs upkeep until they resume it";
 
 // === Versions ===
 
@@ -284,6 +287,12 @@ public(package) fun burn(
     let amount = multicoin::burn(collection, receipt, ctx);
     // Overflows only for a claim larger than any u64 stack, whose withdraw would abort anyway.
     (key, amount * unit, amount)
+}
+
+/// Abort while the vault is reclaimed, with an error that says so. Version 1's
+/// code meets the same state as a wrong entity.
+public(package) fun assert_not_reclaimed(config: &VaultConfig) {
+    assert!(!config.is_reclaimed(), EVaultReclaimed);
 }
 
 /// Abort if this version of the package is retired.

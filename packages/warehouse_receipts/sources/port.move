@@ -10,6 +10,7 @@
 /// routes every row: which of the ship's Inventories and which of the vault's.
 /// Each Inventory on either side is used under one world request. `check_in` and
 /// `check_out`, from version 1, use the vault's primary Inventory only.
+/// `donate_batch` moves cargo in like `check_in_batch` but mints nothing.
 module warehouse_receipts::port;
 
 use core::{access, access_cap::{Self, AccessCap}, action, entity::Entity, request::Request};
@@ -68,7 +69,9 @@ public fun check_out(
 /// `asset_ids[i]` from the ship's Inventory `ship_inventory_ids[i]` into the
 /// vault's Inventory `hub_inventory_ids[i]`. Returns one receipt per asset, for
 /// all its rows, in the order the assets first appear (see
-/// `receipt::deposit_items`).
+/// `receipt::deposit_items`). A transaction's `TransferObjects` cannot take the
+/// vector: pass it to `multicoin::batch_transfer`, or take each receipt out with
+/// `0x1::vector::pop_back` and drop the empty vector with `0x1::vector::destroy_empty`.
 public fun check_in_batch(
     registry: &VaultRegistry,
     config: &VaultConfig,
@@ -89,23 +92,33 @@ public fun check_in_batch(
         hub_inventory_ids.length(),
         quantities.length(),
     ]);
-    let keys = asset_ids.map_ref!(|asset_id| config.asset_key(*asset_id));
-    let mut slots = batch::slots(keys.length());
-    let (ids, rows) = batch::group(&ship_inventory_ids);
-    ids.zip_do!(rows, |id, rows| {
-        let items = withdraw_items(
-            ship,
-            ship_cap,
-            id,
-            batch::pick(&keys, &rows),
-            batch::pick(&quantities, &rows),
-            clock,
-            ctx,
-        );
-        batch::scatter(&mut slots, &rows, items);
-    });
-    let items = batch::collect(slots);
+    let items = withdraw_rows(config, ship, ship_cap, asset_ids, ship_inventory_ids, quantities, clock, ctx);
     receipt::deposit_items(registry, config, collection, hub, items, hub_inventory_ids, clock, ctx)
+}
+
+/// Ship cargo given to the vault for good, with no receipt, one row per part as
+/// in `check_in_batch`. Makes a short vault whole (see `receipt::donate_items`).
+public fun donate_batch(
+    registry: &VaultRegistry,
+    config: &VaultConfig,
+    hub: &mut Entity,
+    ship: &mut Entity,
+    ship_cap: &AccessCap,
+    asset_ids: vector<u64>,
+    ship_inventory_ids: vector<u64>,
+    hub_inventory_ids: vector<u64>,
+    quantities: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    batch::assert_rows(vector[
+        asset_ids.length(),
+        ship_inventory_ids.length(),
+        hub_inventory_ids.length(),
+        quantities.length(),
+    ]);
+    let items = withdraw_rows(config, ship, ship_cap, asset_ids, ship_inventory_ids, quantities, clock, ctx);
+    receipt::donate_items(registry, config, hub, items, hub_inventory_ids, clock, ctx)
 }
 
 /// Receipts to ship cargo, one row per part: `quantities[i]` base units of
@@ -195,6 +208,36 @@ public fun in_action(inventory_id: u64): String {
 }
 
 // === Private Functions ===
+
+/// Withdraw `quantities[i]` of `asset_ids[i]` from the ship's Inventory
+/// `inventory_ids[i]`, one world request per Inventory. Returns them in row order.
+fun withdraw_rows(
+    config: &VaultConfig,
+    ship: &mut Entity,
+    ship_cap: &AccessCap,
+    asset_ids: vector<u64>,
+    inventory_ids: vector<u64>,
+    quantities: vector<u64>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+): vector<Item> {
+    let keys = asset_ids.map_ref!(|asset_id| config.asset_key(*asset_id));
+    let mut slots = batch::slots(keys.length());
+    let (ids, rows) = batch::group(&inventory_ids);
+    ids.zip_do!(rows, |id, rows| {
+        let items = withdraw_items(
+            ship,
+            ship_cap,
+            id,
+            batch::pick(&keys, &rows),
+            batch::pick(&quantities, &rows),
+            clock,
+            ctx,
+        );
+        batch::scatter(&mut slots, &rows, items);
+    });
+    batch::collect(slots)
+}
 
 /// `withdraw` for several items, under one world request. Returns them in order.
 fun withdraw_items(
