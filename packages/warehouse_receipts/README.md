@@ -99,6 +99,7 @@ vault moves between Open and Closed but can never become Reclaimed.
 | Hold, send, split, join, trade, burn receipts | Yes | Yes | Yes |
 | Deposit items for receipts | Yes | No | No |
 | Redeem receipts | Yes | Yes | **No** |
+| Move stock between the vault's Inventories | Yes | Yes | No |
 | Switch power through the vault | Yes | Yes | No |
 | Who controls the structure | The vault | The vault | Its owner |
 
@@ -215,7 +216,7 @@ who deposited them.
 ```mermaid
 flowchart TD
     A[Redeem a receipt] --> B{Vault running?}
-    B -- no --> X1[Refused: wait for a resume, or sell the receipt]
+    B -- no --> X1[Refused until its owner resumes the vault]
     B -- yes --> C{Receipt from this vault, with its matching item record?}
     C -- no --> X2[Refused]
     C -- yes --> W{Rows add up to exactly what the receipts claim?}
@@ -273,7 +274,8 @@ The rule applies to every part and every stack it leaves. Small stacks spread ov
 Inventories may be unable to pay a claim between them: 150 units in each of two
 Inventories cannot pay 200. Anyone can join them first with `custody::move_stock`,
 which moves stock between the vault's Inventories and leaves receipts as they are.
-It deposits into the destination, so it needs deposits open and room.
+It works while deposits are closed, and needs room in the destination and both
+Inventories online.
 
 ### Check a vault before you rely on it
 
@@ -403,7 +405,8 @@ choose where items are kept, or remove them while the vault runs.
 
 **Before the game removes an Inventory,** its items have to leave: the world destroys
 whatever is inside. Anyone can move them to another Inventory with
-`custody::move_stock` while deposits are open; holders can also redeem them.
+`custody::move_stock`, whether deposits are open or closed; holders can also
+redeem them.
 
 ### Reclaim the structure
 
@@ -429,12 +432,14 @@ flowchart TD
 - The vault's actions and rules are removed from the structure.
 
 **For holders:** receipts cannot be redeemed, though they can still be sent and
-traded. If the owner resumes with the items in place, every receipt works again.
-If they took some and resume anyway, receipts for those items are short: they
-share what is left, first come, first served, and the vault takes no deposit of
-those items until the claims are covered again, by
-[giving items](#give-items-to-a-vault) or burning receipts. If the owner never
-resumes, the receipts have nothing behind them.
+traded. A buyer gets the same claim, which redeems nothing either until a
+resume, and Triex markets do not check the vault, so apps should show that it is
+reclaimed wherever its receipts trade. If the owner resumes with the items in
+place, every receipt works again. If they took some and resume anyway, receipts
+for those items are short: they share what is left, first come, first served,
+and the vault takes no deposit of those items until the claims are covered
+again, by [giving items](#give-items-to-a-vault) or burning receipts. If the
+owner never resumes, the receipts have nothing behind them.
 
 ### Resume a reclaimed vault
 
@@ -534,6 +539,13 @@ The markers sit in the access rule as well as in the vault's actions, so an acti
 added under the same name does not get around them. `custody::move_stock` uses both
 markers in one call: what leaves one Inventory enters another.
 
+Each Inventory has three vault actions: `wr_deposit_<id>` and `wr_redeem_<id>`
+(no suffix on the primary Inventory), and `wr_move_<id>`, which has the same
+requirements as the deposit action and is used only by `move_stock`. Closing
+deposits removes the deposit actions and leaves the other two, so redeeming and
+moving stock go on. Only this package can meet the `Mint` marker on the move
+action, so nobody else can deposit through it.
+
 Releasing or abandoning a structure needs its owner cap too. The vault has no
 function for either, so neither can happen while it runs.
 
@@ -614,6 +626,7 @@ receipts. They differ in these ways:
 |---|---|
 | Players cannot dock; the structure refuses them | Anyone calls `custody::open_docking`, once |
 | Only its first Inventory backs the receipts | Anyone calls `custody::add_inventory` for each other one |
+| No Inventory has a move action, so `move_stock` refuses (`receipt::EMoveNotEnabled`) | Anyone calls `custody::add_inventory` for each Inventory, the primary one included |
 | Its operator had no way to take the structure back | Nothing: they still have none. It counts as renounced, so `reclaim` and `renounce_reclaim` refuse it |
 
 Its receipts were sold when the structure could not leave the vault, and the
@@ -677,11 +690,12 @@ The error a user is most likely to meet, and what to do about it.
 
 | Error | Meaning | What helps |
 |---|---|---|
-| `vault::EVaultReclaimed` | Its owner has taken the structure back. Nothing deposits, redeems or runs upkeep | Wait for a resume, or sell the receipt |
+| `vault::EVaultReclaimed` | Its owner has taken the structure back. Nothing deposits, redeems or runs upkeep | Nothing on chain: wait for the owner to resume it. The receipt still trades, but it redeems nothing for its next holder either, so an app selling it should show `vault::is_reclaimed` to the buyer |
 | `receipt::EWrongEntity` | Wrong structure for this vault | Pass the vault's own, `vault::home_entity_id` |
 | `receipt::EDepositsClosed` | The operator has closed the vault to deposits. Receipts still redeem | Wait, or deposit at another vault |
 | `receipt::EDepositsNotEnabled` | The Inventory named does not back the vault | Route elsewhere, or `add_inventory` |
 | `receipt::ERedeemNotEnabled` | The Inventory named does not back the vault | Route elsewhere, or `add_inventory` |
+| `receipt::EMoveNotEnabled` | `move_stock` into an Inventory with no move action: one not added, or any Inventory of a version 1 vault | `custody::add_inventory` for it |
 | `receipt::EWrongTotal` | A batch redemption's rows do not add up to what its receipts claim, item by item | Fix the rows, or split the receipts to match |
 | `batch::ELengthMismatch`, `EEmptyBatch` | The batch's vectors differ in length, or are empty | One value per row in each |
 | `vault::EDecimalsNotRecorded` | A receipt version 1 minted, with no record of its item's decimals | `receipt::record_decimals` once, or `port::check_out` with its `Variant` |

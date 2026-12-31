@@ -430,9 +430,12 @@ fun check_in_then_check_out_round_trip() {
     assert!(inv::balance_of(&hub, INV, lens_key()) == 10);
     assert!(inv::balance_of(&ship, INV, lens_key()) == 90);
     assert!(receipt::is_solvent(&config, &collection, &hub, &lens));
-    // The vault holds the hub's owner cap; the hub has exactly the two vault actions.
+    // The vault holds the hub's owner cap; the hub has exactly the three vault actions.
     assert!(hub.access_cap_id() == option::some(config.access_cap_id()));
-    assert!(hub.owner_action_names().length() == 2);
+    assert!(hub.owner_action_names().length() == 3);
+    assert!(hub.has_owner_action(receipt::deposit_action()));
+    assert!(hub.has_owner_action(receipt::redeem_action()));
+    assert!(hub.has_owner_action(receipt::move_action()));
 
     // Redeem part of it back into the ship.
     let part = balance.split(4, scenario.ctx());
@@ -914,6 +917,26 @@ fun direct_withdraw_through_wr_redeem_aborts() {
     let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
     let mut req = hub.interact(receipt::redeem_action(), scenario.ctx());
     let _item = inv::withdraw(&mut hub, &mut req, lens_key(), 1, scenario.ctx());
+    abort
+}
+
+/// Nobody can deposit through `wr_move` but the vault: its request starts with
+/// the `Mint` marker, which only this package can meet, so the deposit behind
+/// it cannot be reached.
+#[test, expected_failure(abort_code = entity::ERequirementNotComponentScoped)]
+fun direct_deposit_through_wr_move_aborts() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+
+    ts::next_tx(&mut scenario, PLAYER);
+    let mut ship = ts::take_shared_by_id<Entity>(&scenario, ship_id);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let cap = ts::take_from_sender<AccessCap>(&scenario);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let item = port::withdraw(&mut ship, &cap, INV, lens_key(), 5, &clock, scenario.ctx());
+    let mut req = hub.interact(receipt::move_action(), scenario.ctx());
+    inv::deposit(&mut hub, &mut req, item);
     abort
 }
 

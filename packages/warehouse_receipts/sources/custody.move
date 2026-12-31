@@ -109,7 +109,9 @@ public struct VaultResumedEvent has copy, drop {
 
 /// Let Inventory `inventory_id`, e.g. one the game installed after the vault was
 /// created, back the vault's receipts. Items already in it become vault stock
-/// that no receipt was minted for.
+/// that no receipt was minted for. Also adds `move_stock`'s action where it is
+/// missing, as on every Inventory of a vault version 1 created, the primary one
+/// included.
 public fun add_inventory(
     registry: &VaultRegistry,
     config: &mut VaultConfig,
@@ -126,10 +128,12 @@ public fun add_inventory(
     let add_deposit =
         entity.has_owner_action(receipt::deposit_action())
         && !entity.has_owner_action(receipt::deposit_action_for(config, inventory_id));
-    assert!(add_redeem || add_deposit, EAlreadyEnabled);
+    let add_move = !entity.has_owner_action(receipt::move_action_for(config, inventory_id));
+    assert!(add_redeem || add_deposit || add_move, EAlreadyEnabled);
 
     let (cap, borrowed) = config.lend_cap(ticket);
     if (add_deposit) receipt::enable_deposits(config, entity, &cap, inventory_id, ctx);
+    if (add_move) receipt::enable_move(config, entity, &cap, inventory_id, ctx);
     if (add_redeem) receipt::enable_redeem(config, entity, &cap, inventory_id, ctx)
     else receipt::emit_inventory_enabled(config, entity, inventory_id);
     // A vault created by version 1 has cargo rules for its first Inventory only.
@@ -162,8 +166,9 @@ public fun open_docking(
 /// a claim can be paid from one, or to empty one and get its storage refunded.
 /// Receipts are unchanged: the items back them wherever they are. The world's
 /// rules apply: both Inventories online, room in `to`, and none or at least
-/// 0.01 kg left of each stack. `to` must take deposits, so nothing moves while
-/// deposits are closed.
+/// 0.01 kg left of each stack. Works while deposits are closed: it deposits
+/// through `to`'s move action, which closing leaves in place (see `receipt`).
+/// A vault version 1 created has none until `add_inventory` adds it.
 public fun move_stock(
     registry: &VaultRegistry,
     config: &VaultConfig,
@@ -180,7 +185,7 @@ public fun move_stock(
     assert!(from != to, ESameInventory);
     let keys = asset_ids.map_ref!(|asset_id| config.asset_key(*asset_id));
     let items = receipt::free_items(config, entity, from, keys, quantities, clock, ctx);
-    receipt::lock_items(config, entity, to, items, clock, ctx);
+    receipt::move_in_items(config, entity, to, items, clock, ctx);
     event::emit(StockMovedEvent {
         entity_id: entity.id(),
         vault_config_id: object::id(config),
@@ -422,7 +427,7 @@ public fun resumed_fields(e: &VaultResumedEvent): (ID, u64, ID) {
 }
 
 /// Put a vault with one Inventory in the state version 1 of this package left it
-/// in: cargo rules per action, no `Dock` rule.
+/// in: cargo rules per action, no `Dock` rule, no move action.
 #[test_only]
 public fun as_version_1_for_testing(
     config: &mut VaultConfig,
@@ -432,6 +437,13 @@ public fun as_version_1_for_testing(
 ) {
     config.as_version_1_for_testing();
     let (cap, borrowed) = config.lend_cap(ticket);
+    let prefix = receipt::move_action();
+    entity.owner_action_names().do!(|name| {
+        if (name.index_of(&prefix) == 0) {
+            let req = entity.disable_action(name, ctx);
+            receipt::finish_as_owner(entity, req, &cap);
+        }
+    });
     clear_rules<CargoIn>(entity, &cap, ctx);
     clear_rules<CargoOut>(entity, &cap, ctx);
     clear_rules<Dock>(entity, &cap, ctx);

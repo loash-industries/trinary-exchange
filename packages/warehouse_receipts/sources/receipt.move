@@ -18,10 +18,14 @@
 /// primary Inventory only.
 ///
 /// `create_vault` takes the entity's owner cap and, while it still holds it:
-/// - enables two owner actions per Inventory installed at that point, all of
+/// - enables three owner actions per Inventory installed at that point, all of
 ///   which must be empty: `[Mint, Deposit(C)]` and `[Redeem, Withdraw(C)]`, named
 ///   `wr_deposit` / `wr_redeem` for the primary Inventory and
-///   `wr_deposit_<id>` / `wr_redeem_<id>` for the others;
+///   `wr_deposit_<id>` / `wr_redeem_<id>` for the others, and a second
+///   `[Mint, Deposit(C)]`, `wr_move` / `wr_move_<id>`, that only
+///   `custody::move_stock` uses. Closing deposits removes the `wr_deposit`
+///   actions, which version 1's code also checks, and leaves `wr_move`, so
+///   stock can still be joined while deposits are closed;
 /// - sets the entity's access policy so that `CargoIn` needs `Mint` and
 ///   `CargoOut` needs `Redeem`, on every action. No manifest is attached and the
 ///   entity is not open, so moving cargo to and from the game stays owner-only;
@@ -102,11 +106,15 @@ const EStockElsewhere: vector<u8> =
 #[error(code = 17)]
 const EPrimaryFull: vector<u8> =
     b"The primary Inventory has no room for this, and version 1's calls use only it: deposit with port::check_in_batch to use the vault's other Inventories";
+#[error(code = 18)]
+const EMoveNotEnabled: vector<u8> =
+    b"The vault cannot move stock into this Inventory yet: call custody::add_inventory for it";
 
 // === Constants ===
 
 const DEPOSIT_ACTION: vector<u8> = b"wr_deposit";
 const REDEEM_ACTION: vector<u8> = b"wr_redeem";
+const MOVE_ACTION: vector<u8> = b"wr_move";
 
 // === Structs ===
 
@@ -468,6 +476,8 @@ public fun deposit_action(): String { string::utf8(DEPOSIT_ACTION) }
 
 public fun redeem_action(): String { string::utf8(REDEEM_ACTION) }
 
+public fun move_action(): String { string::utf8(MOVE_ACTION) }
+
 /// Name of the vault's deposit action on Inventory `inventory_id`.
 public fun deposit_action_for(config: &VaultConfig, inventory_id: u64): String {
     action_for(deposit_action(), config.inventory_id(), inventory_id)
@@ -476,6 +486,12 @@ public fun deposit_action_for(config: &VaultConfig, inventory_id: u64): String {
 /// Name of the vault's redeem action on Inventory `inventory_id`.
 public fun redeem_action_for(config: &VaultConfig, inventory_id: u64): String {
     action_for(redeem_action(), config.inventory_id(), inventory_id)
+}
+
+/// Name of the action `custody::move_stock` deposits through on Inventory
+/// `inventory_id`. Closing deposits leaves it in place.
+public fun move_action_for(config: &VaultConfig, inventory_id: u64): String {
+    action_for(move_action(), config.inventory_id(), inventory_id)
 }
 
 /// Component ids of the Inventories installed on `entity` that back the vault's
@@ -555,6 +571,7 @@ public(package) fun seal(
 ) {
     installed_inventories(entity).do!(|id| {
         enable_deposits(config, entity, cap, id, ctx);
+        enable_move(config, entity, cap, id, ctx);
         enable_redeem(config, entity, cap, id, ctx);
     });
     set_cargo_rules(entity, cap, ctx);
@@ -592,6 +609,25 @@ public(package) fun enable_deposits(
         inventory::deposit_requirement(inventory_id, any, any, any, any),
     ];
     enable(entity, cap, deposit_action_for(config, inventory_id), requirements, ctx);
+}
+
+/// `move_stock`'s way into Inventory `inventory_id`. The same requirements as
+/// the deposit action, under a name closing deposits leaves alone. Only this
+/// package can meet `Mint`, and only `move_stock` names this action, after
+/// freeing the same items from another of the vault's Inventories.
+public(package) fun enable_move(
+    config: &VaultConfig,
+    entity: &mut Entity,
+    cap: &AccessCap,
+    inventory_id: u64,
+    ctx: &mut TxContext,
+) {
+    let any = option::none();
+    let requirements = vector[
+        mint_requirement(),
+        inventory::deposit_requirement(inventory_id, any, any, any, any),
+    ];
+    enable(entity, cap, move_action_for(config, inventory_id), requirements, ctx);
 }
 
 public(package) fun enable_redeem(
@@ -699,6 +735,29 @@ public(package) fun lock_items(
     ctx: &mut TxContext,
 ) {
     let mut req = start_deposit(config, entity, inventory_id, ctx);
+    inventory::deposit_batch(entity, &mut req, items);
+    finish_deposit(entity, req, clock);
+}
+
+/// Put `items`, just freed from another of the vault's Inventories, into
+/// Inventory `inventory_id`, under one world request. Uses the move action, so
+/// it works while deposits are closed. Mints nothing: the items back the
+/// receipts they backed before.
+public(package) fun move_in_items(
+    config: &VaultConfig,
+    entity: &mut Entity,
+    inventory_id: u64,
+    items: vector<Item>,
+    clock: &Clock,
+    ctx: &mut TxContext,
+) {
+    config.assert_not_reclaimed();
+    // Another vault's entity has actions of the same names.
+    assert!(config.entity_id() == entity.id(), EWrongEntity);
+    let name = move_action_for(config, inventory_id);
+    assert!(entity.has_owner_action(name), EMoveNotEnabled);
+    let mut req = entity.interact(name, ctx);
+    pop_mint(&mut req);
     inventory::deposit_batch(entity, &mut req, items);
     finish_deposit(entity, req, clock);
 }

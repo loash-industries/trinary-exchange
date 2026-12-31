@@ -165,12 +165,17 @@ fun stock_hub(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
 
 /// STRANGER enables INV2: it needs no permission.
 fun add_inv2(scenario: &mut ts::Scenario, hub_id: ID) {
+    add_inventory_at(scenario, hub_id, INV2);
+}
+
+/// STRANGER calls `add_inventory` for Inventory `inventory_id`.
+fun add_inventory_at(scenario: &mut ts::Scenario, hub_id: ID, inventory_id: u64) {
     ts::next_tx(scenario, STRANGER);
     let mut config = ts::take_shared<VaultConfig>(scenario);
     let mut hub = ts::take_shared_by_id<Entity>(scenario, hub_id);
     let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
     let registry = ts::take_shared<VaultRegistry>(scenario);
-    custody::add_inventory(&registry, &mut config, &mut hub, ticket, INV2, scenario.ctx());
+    custody::add_inventory(&registry, &mut config, &mut hub, ticket, inventory_id, scenario.ctx());
     ts::return_shared(registry);
     ts::return_shared(hub);
     ts::return_shared(config);
@@ -1580,13 +1585,58 @@ fun move_stock_needs_two_inventories() {
     abort
 }
 
-/// The destination must take deposits: nothing moves while they are closed.
-#[test, expected_failure(abort_code = receipt::EDepositsClosed)]
-fun move_stock_waits_for_open_deposits() {
+/// Closing deposits does not stop stock moving: two stacks of 0.015 kg cannot
+/// pay 0.02 kg between them, and nobody can deposit, yet anyone can still join
+/// them so the claim is paid.
+#[test]
+fun move_stock_joins_stacks_while_deposits_are_closed() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
+    set_deposits(&mut scenario, hub_id, false);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[15 * GRAM]);
+    assert_ore(&mut scenario, hub_id, 30 * GRAM, 0);
+    let (assets, invs) = (vector[ORE_ASSET], vector[INV]);
+    check_out_rows(&mut scenario, hub_id, ship_id, assets, invs, vector[20 * GRAM]);
+    assert_ore(&mut scenario, hub_id, 10 * GRAM, 0);
+    scenario.end();
+}
+
+/// Without the move, the same claim cannot be paid while deposits are closed.
+#[test, expected_failure(abort_code = item::EBelowMinimum)]
+fun split_small_stacks_cannot_pay_a_claim() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = ore_in_both(&mut scenario, 15 * GRAM, 15 * GRAM);
+    set_deposits(&mut scenario, hub_id, false);
+    let (assets, invs) = (vector[ORE_ASSET, ORE_ASSET], vector[INV, INV2]);
+    check_out_rows(&mut scenario, hub_id, ship_id, assets, invs, vector[15 * GRAM, 5 * GRAM]);
+    abort
+}
+
+/// Closing deposits removes only the deposit actions.
+#[test]
+fun closing_deposits_keeps_the_move_actions() {
     let mut scenario = ts::begin(ADMIN);
     let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
     set_deposits(&mut scenario, hub_id, false);
-    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[KG]);
+    ts::next_tx(&mut scenario, PLAYER);
+    let hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    assert!(!hub.has_owner_action(b"wr_deposit".to_string()));
+    assert!(!hub.has_owner_action(b"wr_deposit_82".to_string()));
+    assert!(hub.has_owner_action(b"wr_move".to_string()));
+    assert!(hub.has_owner_action(b"wr_move_82".to_string()));
+    ts::return_shared(hub);
+    scenario.end();
+}
+
+/// Nor into an Inventory the vault has not added.
+#[test, expected_failure(abort_code = receipt::EMoveNotEnabled)]
+fun move_stock_refuses_a_destination_not_added() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, ship_id) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    check_in(&mut scenario, hub_id, ship_id, 10);
+    install_inv2(&mut scenario, hub_id);
+    move_stock(&mut scenario, hub_id, INV, INV2, vector[LENS_ASSET], vector[1]);
     abort
 }
 
@@ -1629,6 +1679,34 @@ fun move_stock_refuses_another_entity() {
     let (hub_id, ship_id) = world(&mut scenario);
     create_vault(&mut scenario, hub_id);
     move_stock(&mut scenario, ship_id, INV, INV2, vector[LENS_ASSET], vector[1]);
+    abort
+}
+
+/// Reclaiming took the move actions with the rest.
+#[test, expected_failure(abort_code = vault::EVaultReclaimed)]
+fun reclaimed_vault_moves_no_stock() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = ore_in_both(&mut scenario, KG, KG);
+    reclaim(&mut scenario, hub_id);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[ORE_ASSET], vector[KG]);
+    abort
+}
+
+/// `upkeep` lends the vault's cap to whatever action it is given, but a move
+/// action asks for the `Mint` marker first, so it cannot be run there.
+#[test, expected_failure(abort_code = entity::ERequirementNotComponentScoped)]
+fun upkeep_cannot_run_the_move_action() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = world(&mut scenario);
+    create_vault(&mut scenario, hub_id);
+    set_deposits(&mut scenario, hub_id, false);
+
+    ts::next_tx(&mut scenario, STRANGER);
+    let mut config = ts::take_shared<VaultConfig>(&scenario);
+    let mut hub = ts::take_shared_by_id<Entity>(&scenario, hub_id);
+    let clock = clock::create_for_testing(scenario.ctx());
+    let ticket = ts::most_recent_receiving_ticket<AccessCap>(&object::id(&config));
+    upkeep::power_on(&mut config, &mut hub, ticket, receipt::move_action(), &clock, scenario.ctx());
     abort
 }
 
@@ -1713,6 +1791,51 @@ fun version_1_vault_gets_every_new_feature() {
     shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 5);
     check_out_rows(&mut scenario, hub_id, ship_id, vector[LENS_ASSET], vector[INV2], vector[5]);
     scenario.end();
+}
+
+/// Version 1 installed no move actions, so stock cannot move into an Inventory
+/// until `add_inventory` adds its move action, the primary one's included.
+#[test, expected_failure(abort_code = receipt::EMoveNotEnabled)]
+fun version_1_vault_moves_no_stock_into_its_primary_inventory_at_first() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = version_1_lens_in_both(&mut scenario);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[LENS_ASSET], vector[5]);
+    abort
+}
+
+#[test]
+fun version_1_vault_moves_stock_once_add_inventory_adds_the_action() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = version_1_lens_in_both(&mut scenario);
+    add_inventory_at(&mut scenario, hub_id, INV);
+    assert_inventory_enabled_event(hub_id, INV);
+    set_deposits(&mut scenario, hub_id, false);
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[LENS_ASSET], vector[5]);
+    assert_lens(&mut scenario, hub_id, 10, 0);
+    scenario.end();
+}
+
+/// An Inventory added after the upgrade gets its move action with the others.
+#[test]
+fun version_1_vault_moves_stock_into_a_later_inventory() {
+    let mut scenario = ts::begin(ADMIN);
+    let (hub_id, _) = version_1_lens_in_both(&mut scenario);
+    set_deposits(&mut scenario, hub_id, false);
+    move_stock(&mut scenario, hub_id, INV, INV2, vector[LENS_ASSET], vector[5]);
+    assert_lens(&mut scenario, hub_id, 0, 10);
+    scenario.end();
+}
+
+/// A vault version 1 created, with 5 LENS in INV and 5 in INV2, INV2 added.
+fun version_1_lens_in_both(scenario: &mut ts::Scenario): (ID, ID) {
+    let (hub_id, ship_id) = world(scenario);
+    create_vault(scenario, hub_id);
+    as_version_1(scenario, hub_id);
+    check_in(scenario, hub_id, ship_id, 10);
+    install_inv2(scenario, hub_id);
+    add_inv2(scenario, hub_id);
+    shift_stock(scenario, hub_id, INV, INV2, lens_key(), 5);
+    (hub_id, ship_id)
 }
 
 /// But not reclaim: its receipts were sold before reclaim existed.
@@ -1912,6 +2035,9 @@ fun reclaim_add_a_module_and_resume() {
     check_in(&mut scenario, hub_id, ship_id, 20);
     shift_stock(&mut scenario, hub_id, INV, INV2, lens_key(), 20);
     assert_lens(&mut scenario, hub_id, 0, 20);
+    // Resuming puts the move actions back on every Inventory.
+    move_stock(&mut scenario, hub_id, INV2, INV, vector[LENS_ASSET], vector[20]);
+    assert_lens(&mut scenario, hub_id, 20, 0);
     scenario.end();
 }
 
